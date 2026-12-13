@@ -1,0 +1,86 @@
+# Filon
+
+Filon aide à chercher un stage sans s'y noyer. C'est une petite application locale. Une veille automatique trouve des offres et les résume en fiches complètes. Tu les tries comme dans une appli de rencontre, puis tu suis tes candidatures dans un tableau.
+
+**Filon n'envoie jamais rien à ta place.** Il prépare : fiches, brouillons, kits de candidature, préparations d'entretien, questions à poser au recruteur. Toi, tu relis et tu décides.
+
+- **Tout reste sur ton ordinateur.** Les données sont des fichiers texte (CSV, JSON, Markdown) dans `donnees/`, et l'app ne parle qu'à `localhost`.
+- **Rien à installer à part Python.** Le serveur n'utilise que la bibliothèque standard de Python, l'interface est en JavaScript sans dépendance. Il n'y a ni base de données, ni compte, ni Docker.
+- **L'interface est en français**, et pensée pour les stages en France : gratification, durée, niveau demandé, note éthique.
+
+## Ce que ça fait
+
+- **Tableau des candidatures.** Les étapes sont Nouveau, À faire, Envoyé, Relancé, En discussion, Clos. Un agenda montre les relances et les dates limites. Il existe trois affichages : colonnes, tableau, par entreprise.
+- **Fiches complètes.** Pour chaque offre : missions, profil demandé, outils, rémunération, durée, niveau, points bloquants, note éthique (✅ ⚠ ⛔). Pas besoin d'ouvrir l'annonce.
+- **Le tri.** Les nouvelles offres passent une par une : non, oui ou coup de cœur. Un « non » demande pourquoi (sujet, durée, rémunération, éthique…). Filon en tire tes goûts et affiche une affinité pour chaque offre. Il n'écarte rien de lui-même.
+- **Les questions au recruteur.** Si une offre dure plus longtemps que ta période, commence trop tôt ou ne dit pas combien elle paie, Filon prépare un message à copier. Il note ensuite la réponse : la durée acceptée lève le point bloquant, le montant donné remplace « inconnue ».
+- **Kits et préparations, sur demande.** Le kit de candidature explique pourquoi toi, ce qu'il faut adapter dans le CV et comment répondre aux points bloquants. La préparation d'entretien tient compte de ce qui a coincé lors des entretiens précédents (journal « Après l'entretien »).
+- **Comparer** deux ou trois offres côte à côte. Filon indique aussi **le reste après loyer**, si tu as indiqué tes loyers, et repère **les doublons** (la même offre publiée sur deux sites).
+- **Vérifier que les annonces sont en ligne**, grâce aux API publiques des sites carrière Ashby, Greenhouse et Lever.
+- **Notifications de bureau** pour une offre notée 4 ou 5, une date limite proche ou un kit prêt. Le bouton « Ouvrir » mène à la fiche.
+- **Ctrl+K** pour aller à une offre ou lancer une commande. `/` cherche, `j` et `k` passent à la fiche suivante, `1` à `6` changent l'étape.
+
+## Installation
+
+Il faut Python 3.10 ou plus récent. Sous Linux :
+
+```bash
+git clone <adresse du dépôt> filon
+cd filon
+./install.sh
+```
+
+`install.sh` vérifie ce qui est disponible, crée `donnees/` et ajoute Filon au menu des applications. Avec GTK 4, libadwaita et WebKitGTK 6 (paquets `python3-gi`, `gir1.2-adw-1`, `gir1.2-webkit-6.0`), Filon s'ouvre dans sa propre fenêtre. Sinon, il s'ouvre dans ton navigateur.
+
+Sans l'installateur, ou sous macOS :
+
+```bash
+python3 app/server.py        # puis ouvre http://localhost:8787
+```
+
+Deux paquets sont facultatifs : `poppler-utils` sert à lire un CV en PDF, `libnotify-bin` à afficher les notifications.
+
+## Premier lancement
+
+Filon te pose quelques questions : ton CV, ce que tu cherches (type, période, durée, rémunération minimale), où, et ce qui t'intéresse ou ce que tu veux éviter. Tes réponses vont dans `donnees/reglages.json`, et un profil de recherche lisible est écrit dans `donnees/profil.md`. L'app s'en sert pour lire les offres, et la veille pour chercher. Tout se modifie plus tard, dans Profil, avec « Refaire la configuration ».
+
+## La veille
+
+La veille trouve les offres, écrit les fiches et prépare les brouillons et les kits. Ce sont des tâches planifiées de [Claude Code](https://claude.com/claude-code) qui suivent `veille/veille-complete.md` et `veille/veille-express.md`. La marche à suivre est dans [`veille/LISEZMOI.md`](veille/LISEZMOI.md). La veille utilise ton propre accès à Claude.
+
+Sans veille, Filon reste utile comme tableau de suivi : le bouton « Ajouter une offre » sert à les saisir à la main.
+
+## Tes données
+
+- Elles sont toutes dans `donnees/`, ou dans le dossier indiqué par la variable d'environnement `FILON_DATA`. Le `.gitignore` est une liste blanche : seul le code peut partir dans un commit.
+- Filon fait une copie de tes données chaque jour, avant la première modification, dans `donnees/sauvegardes/`. Il garde les 14 derniers jours et une copie par mois sur 6 mois. Pour les voir ou les restaurer :
+
+  ```bash
+  python3 app/sauvegarde.py
+  python3 app/sauvegarde.py --restaurer 2026-12-12
+  ```
+
+  La restauration copie d'abord l'état actuel : on peut toujours revenir en arrière.
+- Le serveur n'écoute que sur `127.0.0.1` et refuse les requêtes venues d'un autre site.
+
+## Tests
+
+```bash
+python3 -m unittest discover -s tests -t .
+```
+
+Les tests travaillent dans un dossier temporaire et ne touchent jamais `donnees/`.
+
+## Projets voisins
+
+D'autres outils font une partie de ce travail :
+
+- [career-ops](https://github.com/career-ops-hq/career-ops), très proche dans l'esprit : agent Claude Code, notation des offres, kits, rien n'est envoyé. Il se manie en ligne de commande et en Markdown.
+- [JobSync](https://github.com/Gsync/jobsync) et [job-ops](https://github.com/DaKheera47/job-ops) sont des suivis auto-hébergés plus lourds : base de données, Docker.
+- Des services en ligne comme Huntr ou Teal.
+
+Ce qui distingue Filon : le tri apprend de tes raisons de refus au lieu de postuler à ta place, les fiches sont pensées pour les stages en France, et tout tourne en local avec Python seul.
+
+## Licence
+
+Le code est sous licence MIT. Les polices Newsreader (`app/static/fonts/`) sont sous licence SIL Open Font License 1.1.

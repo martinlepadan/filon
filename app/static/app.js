@@ -1,0 +1,1187 @@
+"use strict";
+
+/* ==========================================================================
+   Filon : client
+   ========================================================================== */
+
+const COLUMNS = [
+  { id: "nouveau", title: "Nouveau", desc: "Ajouté par la veille" },
+  { id: "a_faire", title: "À faire", desc: "Postuler ou écrire" },
+  { id: "envoye", title: "Envoyé", desc: "En attente de réponse" },
+  { id: "relance", title: "Relancé", desc: "Deuxième message parti" },
+  { id: "discussion", title: "En discussion", desc: "Réponse, entretien" },
+  { id: "clos", title: "Clos", desc: "Refus, sans suite, écarté, accepté" },
+];
+const COLUMN_BY_ID = Object.fromEntries(COLUMNS.map((c) => [c.id, c]));
+const FOLLOW_UP_DAYS = 10;
+const AGENDA_DAYS = 7;
+const VIEWS = ["board", "digests", "stats", "profil", "setup"];
+
+const state = {
+  data: null,          // server state
+  prevVisit: null,     // last visit before this session (for "new" dots)
+  kind: "all",
+  pay: "all",          // "all", "ok" (at least the threshold), "inconnue"
+  query: "",
+  showClosed: false,
+  layout: ["table", "orgs"].includes(localStorage.getItem("filon-layout")) ? localStorage.getItem("filon-layout") : "kanban",
+  sort: localStorage.getItem("filon-sort") || "auto",
+  sortDir: 1,
+  foldedGroups: new Set(["reserve"]),
+  openId: null,
+  view: "board",
+  digest: null,
+};
+
+/* ---------- utils ---------- */
+const $ = (sel, root = document) => root.querySelector(sel);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+/** French typography: no line break before an en dash. */
+const typo = (s) => String(s ?? "").replace(/ – /g, " – ");
+
+function todayISO() { return state.data?.today || new Date().toISOString().slice(0, 10); }
+function addDays(iso, n) {
+  const d = new Date(iso + "T12:00:00");
+  d.setDate(d.getDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+function daysBetween(fromISO, toISO) {
+  return Math.round((new Date(toISO + "T12:00:00") - new Date(fromISO + "T12:00:00")) / 86400000);
+}
+const fmtShort = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short" });
+const fmtLong = new Intl.DateTimeFormat("fr-FR", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+const fmtDay = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "long", year: "numeric" });
+function shortDate(iso) { return iso ? fmtShort.format(new Date(iso + "T12:00:00")) : ""; }
+/** « 11 décembre 2026 » for an ISO day; anything else is shown as written, never thrown on. */
+function dayLabel(iso) {
+  const d = new Date(String(iso || "") + "T12:00:00");
+  return /^\d{4}-\d{2}-\d{2}$/.test(String(iso || "")) && !isNaN(d) ? fmtDay.format(d) : String(iso || "");
+}
+function relative(iso) {
+  const n = daysBetween(todayISO(), iso);
+  if (n === 0) return "aujourd’hui";
+  if (n === 1) return "demain";
+  if (n === -1) return "hier";
+  if (n < 0) return `en retard de ${-n} j`;
+  if (n <= 14) return `dans ${n} j`;
+  return `le ${shortDate(iso)}`;
+}
+function urgency(iso) {
+  const n = daysBetween(todayISO(), iso);
+  if (n <= 0) return "late";
+  if (n <= 3) return "soon";
+  return "";
+}
+const plural = (n, one, many) => `${n} ${n > 1 ? many : one}`;
+
+/** Calls waiting for a pause in typing. flushSaves() runs them at once: Filon's window does before closing. */
+const pending = new Set();
+function debounce(fn, ms) {
+  let t, args;
+  const run = () => { clearTimeout(t); pending.delete(run); return fn(...args); };
+  return (...a) => { args = a; clearTimeout(t); pending.add(run); t = setTimeout(run, ms); };
+}
+async function flushSaves() { await Promise.allSettled([...pending].map((run) => run())); }
+
+/* ---------- toast with optional undo ---------- */
+let toastTimer;
+function toast(msg, undo) {
+  const el = $("#toast");
+  el.innerHTML = `<span>${esc(msg)}</span>${undo ? '<button type="button">Annuler</button>' : ""}`;
+  if (undo) {
+    el.querySelector("button").addEventListener("click", async () => {
+      el.classList.remove("show");
+      try { await undo(); toast("Annulé"); } catch (err) { toast(`Échec de l’annulation : ${err.message}`); }
+    }, { once: true });
+  }
+  el.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("show"), undo ? 6000 : 2400);
+}
+
+async function api(path, body) {
+  const opts = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
+  let res;
+  try { res = await fetch(path, opts); } catch { throw new Error("serveur injoignable"); }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `erreur ${res.status}`);
+  return data;
+}
+
+const icons = {
+  clock: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>',
+  flag: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4m0 0h11l-2 4 2 4H5"/></svg>',
+  link: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>',
+  ext: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>',
+  close: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>',
+  copy: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg>',
+  file: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V7z"/><path d="M14 3v4h4"/></svg>',
+  check: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>',
+  auto: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor" stroke="none"/></svg>',
+  sun: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6l1.4 1.4M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4"/></svg>',
+  moon: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10z"/></svg>',
+};
+
+/* ---------- model ---------- */
+function entry(id) { return state.data.suivi.items[id] || {}; }
+function items() { return state.data.items; }
+function itemById(id) { return items().find((i) => i.id === id); }
+
+function isNew(item) {
+  if (!state.prevVisit || !item.seen) return false;
+  return item.seen >= state.prevVisit.slice(0, 10) && item.status === "nouveau";
+}
+
+/** The most pressing dated action of a card: its own next action, or the offer deadline while still open. */
+function nextAction(item) {
+  if (item.status === "clos") return null;
+  const e = entry(item.id);
+  const out = [];
+  if (e.nextAction?.date) out.push({ date: e.nextAction.date, label: e.nextAction.label || "Prochaine action", kind: "action" });
+  if (item.kind === "offre" && item.deadline && ["nouveau", "a_faire"].includes(item.status)) {
+    out.push({ date: item.deadline, label: "Date limite", kind: "deadline" });
+  }
+  out.sort((a, b) => a.date.localeCompare(b.date));
+  return out[0] || null;
+}
+
+function linkedIds(item) {
+  const ids = new Set();
+  if (item.orgKey) items().forEach((o) => { if (o.id !== item.id && o.orgKey === item.orgKey) ids.add(o.id); });
+  (entry(item.id).links || []).forEach((id) => ids.add(id));
+  items().forEach((o) => { if ((entry(o.id).links || []).includes(item.id)) ids.add(o.id); });
+  ids.delete(item.id);
+  return [...ids].filter(itemById);
+}
+
+function orgShort(item) { return item.org.split(/[,(]/)[0].trim(); }
+function placeShort(item) { return item.place.split(/[(,]/)[0].trim(); }
+
+/** Remarks (the server already left out ethics and the « pay unknown » line), with readable dates. */
+function humanDates(text) {
+  return String(text || "").replace(/\b(\d{4}-\d{2}-\d{2})\b/g, (m) => dayLabel(m)).trim();
+}
+
+function payOk(item) {
+  const min = state.data.reglages?.remuneration_min;
+  return item.payMin != null && (!min || item.payMax >= min);
+}
+function matches(item) {
+  if (state.kind !== "all" && item.kind !== state.kind) return false;
+  if (state.pay !== "all" && (item.kind !== "offre" || (state.pay === "ok" ? !payOk(item) : item.payMin != null))) return false;
+  if (!state.query) return true;
+  const hay = [item.title, item.org, item.place, item.project, item.hook, item.paper, entry(item.id).notes].join(" ").toLowerCase();
+  return state.query.toLowerCase().split(/\s+/).every((w) => hay.includes(w));
+}
+
+/* ---------- sorting and grouping ---------- */
+function rank(item) { return item.kind === "offre" ? 5 - (item.score ?? 0) : (item.priority ?? 3) - 1; }
+/** 0 = à regarder en premier, 1 = à examiner, 2 = en réserve. */
+function tier(item) {
+  if (item.kind === "offre") return item.score >= 4 ? 0 : item.score === 3 ? 1 : 2;
+  return item.priority === 1 ? 0 : item.priority === 2 ? 1 : 2;
+}
+const GROUPS = [
+  { id: "top", title: "À regarder en premier", hint: "offres notées 4 ou 5, contacts P1" },
+  { id: "maybe", title: "À examiner", hint: "offres notées 3, contacts P2" },
+  { id: "reserve", title: "En réserve", hint: "offres notées 1 ou 2, contacts P3" },
+];
+function payNum(item) { return item.kind !== "offre" ? -2 : item.payMin ?? -1; }
+const kindLabel = (item) => (item.kind === "offre" ? "Offre" : "Contact");
+const payHTML = (item) => (item.payMin == null ? '<span class="muted">inconnue</span>' : esc(item.pay));
+function extLinkHTML(item, label, cls = "btn") {
+  return /^https?:\/\//.test(item.url) ? `<a class="${cls}" href="${esc(item.url)}" target="_blank" rel="noopener noreferrer">${label} ${icons.ext}</a>` : "";
+}
+const nextDate = (i) => nextAction(i)?.date || "9999";
+const stageIndex = (i) => COLUMNS.findIndex((c) => c.id === i.status);
+const fr = (s) => String(s || "").toLocaleLowerCase("fr");
+const collator = new Intl.Collator("fr");
+
+/** Each sort returns the keys to compare, most important first. "auto": by note in Nouveau, by date elsewhere. */
+const SORTS = {
+  auto: { label: "Conseillé", keys: (i) => (i.status === "nouveau" ? [rank(i), nextDate(i)] : [nextDate(i), rank(i)]) },
+  note: { label: "Note", keys: (i) => [rank(i), nextDate(i)] },
+  echeance: { label: "Échéance", keys: (i) => [nextDate(i), rank(i)] },
+  recent: { label: "Ajout récent", keys: (i) => [-Number((i.seen || "0").replace(/-/g, "")), rank(i)] },
+  pay: { label: "Rémunération", keys: (i) => [-payNum(i), rank(i)] },
+  org: { label: "Structure", keys: (i) => [fr(orgShort(i)), rank(i)] },
+  lieu: { label: "Lieu", keys: (i) => [fr(placeShort(i)), rank(i)] },
+  etape: { label: "Étape", keys: (i) => [stageIndex(i), rank(i), nextDate(i)] },
+};
+function compare(a, b) {
+  const sort = SORTS[state.sort] || SORTS.auto;
+  const ka = [...sort.keys(a), fr(a.title)], kb = [...sort.keys(b), fr(b.title)];
+  for (let n = 0; n < ka.length; n++) {
+    if (ka[n] < kb[n]) return n === 0 ? -state.sortDir : -1;
+    if (ka[n] > kb[n]) return n === 0 ? state.sortDir : 1;
+  }
+  return 0;
+}
+/** Nouveau is split into groups when sorted by note, so a long list stays readable. */
+function grouped(col) { return col === "nouveau" && (state.sort === "auto" || state.sort === "note") && state.sortDir === 1; }
+function columnItems(colId, visible) {
+  const list = visible.filter((i) => i.status === colId).sort(compare);
+  return grouped(colId) ? list.sort((a, b) => tier(a) - tier(b) || compare(a, b)) : list;
+}
+function tableItems() {
+  const list = items().filter((i) => matches(i) && (state.showClosed || i.status !== "clos"));
+  return state.sort === "auto" ? list.sort((a, b) => stageIndex(a) - stageIndex(b) || compare(a, b)) : list.sort(compare);
+}
+
+function visibleOrder() {
+  if (state.layout === "table") return tableItems();
+  if (state.layout === "orgs") return orgGroups().flatMap((g) => g.list);
+  const visible = items().filter(matches);
+  return COLUMNS.flatMap((c) => (c.id === "clos" && !state.showClosed ? [] : columnItems(c.id, visible)));
+}
+
+/* ---------- board ---------- */
+function pipsHTML(score) {
+  const dot = (on) => `<svg viewBox="0 0 10 10" class="${on ? "on" : "off"}" aria-hidden="true"><circle cx="5" cy="5" r="3.8"/></svg>`;
+  return `<span class="pips" role="img" aria-label="Note ${score} sur 5" title="Note ${score} sur 5">${[1, 2, 3, 4, 5].map((n) => dot(n <= score)).join("")}</span>`;
+}
+function scoreHTML(item) {
+  if (item.kind === "offre") return item.score == null ? "" : pipsHTML(item.score);
+  if (item.priority == null) return "";
+  return `<span class="prio" title="Priorité ${item.priority} (1 = à contacter en premier)">P${item.priority}</span>`;
+}
+const SEP = ' <span class="sep" aria-hidden="true">·</span> ';
+
+function kindHTML(item) {
+  const bits = [`<span class="kind kind-${item.kind}">${kindLabel(item)}</span>`];
+  if (item.type) bits.push(`<span>${esc(item.type)}</span>`);
+  if (item.status === "clos" && entry(item.id).closeReason) bits.push(`<span>${esc(entry(item.id).closeReason)}</span>`);
+  return bits.join(SEP);
+}
+
+function cardHTML(item) {
+  const n = nextAction(item);
+  const links = linkedIds(item).length;
+  const where = [esc(placeShort(item))];
+  if (item.kind === "offre") where.push(item.payMin == null ? "rémunération inconnue" : esc(item.pay));
+  const u = n ? urgency(n.date) : "";
+  const nextHTML = n
+    ? `<div class="next ${u ? "is-" + u : ""}">${n.kind === "deadline" ? icons.flag : icons.clock}<span class="label" title="${esc(n.label)}">${esc(n.label)}</span><span class="when">${relative(n.date)}</span></div>`
+    : "";
+  const fresh = isNew(item) ? '<span class="new-dot" title="Nouveau depuis ta dernière visite"></span><span class="visually-hidden">, nouveau</span>' : "";
+  return `
+    <article class="card ${item.status === "clos" ? "closed" : ""} ${state.openId === item.id ? "current" : ""}" draggable="true" data-id="${item.id}">
+      <h3 class="card-title"><button class="card-open" type="button" aria-expanded="${state.openId === item.id}">${esc(typo(item.title))}</button>${fresh}</h3>
+      <p class="card-org">${esc(item.org)}</p>
+      <div class="card-meta">
+        ${kindHTML(item)}
+        ${scoreHTML(item) ? SEP + scoreHTML(item) : ""}
+        ${affinityHTML(item)}${onlineHTML(item)}
+        ${item.doublons?.length ? `${SEP}<span class="dup-pill" title="Même offre vue ailleurs ? ${esc(item.doublons.join(", "))}">doublon ?</span>` : ""}
+        ${links ? `<span class="links-pill" title="${plural(links, "fiche liée", "fiches liées")} (même structure)">${icons.link}${links}<span class="visually-hidden"> fiches liées</span></span>` : ""}
+      </div>
+      <div class="card-meta">${where.join(SEP)}</div>
+      ${nextHTML}
+    </article>`;
+}
+
+function groupsHTML(colItems) {
+  const open = colItems.find((i) => i.id === state.openId);
+  return GROUPS.map((g, n) => {
+    const list = colItems.filter((i) => tier(i) === n);
+    if (!list.length) return "";
+    const isOpen = !state.foldedGroups.has(g.id) || (open && tier(open) === n);
+    return `<details class="group" data-group="${g.id}" ${isOpen ? "open" : ""}>
+      <summary class="group-head" title="${esc(g.hint)}"><span>${g.title}</span><span class="group-count">${list.length}</span></summary>
+      <div class="group-body">${list.map(cardHTML).join("")}</div>
+    </details>`;
+  }).join("");
+}
+
+function renderBoard() {
+  const table = state.layout === "table", orgs = state.layout === "orgs";
+  $("#board").hidden = table || orgs;
+  $("#table").hidden = !table;
+  $("#orgs").hidden = !orgs;
+  renderVeilleBanner();
+  if (table) { renderTable(); renderAgenda(); return; }
+  if (orgs) { renderOrgs(); renderAgenda(); return; }
+  const board = $("#board");
+  const visible = items().filter(matches);
+  board.classList.toggle("closed-folded", !state.showClosed);
+  board.innerHTML = COLUMNS.map((col) => {
+    const colItems = columnItems(col.id, visible);
+    const fold = col.id === "clos" && !state.showClosed;
+    let body;
+    if (fold) {
+      body = colItems.length
+        ? `<p class="column-hidden-note">${plural(colItems.length, "fiche masquée", "fiches masquées")}. <button type="button" data-show-closed>Afficher</button></p>`
+        : `<div class="column-empty">Glisse une carte ici pour la clore</div>`;
+    } else if (!colItems.length) {
+      body = `<div class="column-empty">${col.id === "nouveau" ? (state.query ? "Aucun résultat" : "Rien de neuf pour l’instant") : "Glisse une carte ici"}</div>`;
+    } else if (grouped(col.id) && colItems.length > 6) {
+      body = groupsHTML(colItems);
+    } else {
+      body = colItems.map(cardHTML).join("");
+    }
+    return `
+      <section class="column" data-col="${col.id}" aria-labelledby="col-${col.id}">
+        <header class="column-head">
+          <h2 class="column-title" id="col-${col.id}">${col.title}</h2>
+          <span class="column-count">${colItems.length}</span>
+        </header>
+        <p class="column-desc">${col.desc}</p>
+        <div class="column-body">${body}</div>
+      </section>`;
+  }).join("");
+  renderAgenda();
+  fitColumns();
+}
+
+/** Columns end at the bottom of the window, whatever wraps above them (agenda, toolbar on two lines):
+    only the columns scroll, never the page. */
+function fitColumns() {
+  const body = document.querySelector("#board:not([hidden]) .column-body");
+  if (!body) return;
+  const top = body.getBoundingClientRect().top + window.scrollY;
+  const pad = parseFloat(getComputedStyle($("main")).paddingBottom) || 0;
+  const set = (h) => document.documentElement.style.setProperty("--col-h", `${Math.max(240, Math.floor(h))}px`);
+  let h = window.innerHeight - top - pad - 2;
+  set(h);
+  const over = document.scrollingElement.scrollHeight - window.innerHeight;   // borders and padding under the columns
+  if (over > 0) set(h - over);
+}
+
+const TABLE_COLS = [
+  { sort: "note", label: "Note" },
+  { sort: "org", label: "Intitulé et structure" },
+  { sort: null, label: "Type", opt: true },
+  { sort: "lieu", label: "Lieu" },
+  { sort: "pay", label: "Rémunération" },
+  { sort: null, label: "Durée", opt: true },
+  { sort: "echeance", label: "Échéance" },
+  { sort: "etape", label: "Étape" },
+  { sort: "recent", label: "Vue le", opt: true },
+];
+const arrowUp = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6"/></svg>';
+const arrowDown = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14m-6-6 6 6 6-6"/></svg>';
+
+function renderTable() {
+  const rows = tableItems();
+  const head = TABLE_COLS.map((c) => {
+    const active = c.sort && state.sort === c.sort;
+    const aria = active ? ` aria-sort="${state.sortDir === 1 ? "ascending" : "descending"}"` : "";
+    const inner = c.sort
+      ? `<button type="button" data-sort="${c.sort}">${c.label}${active ? (state.sortDir === 1 ? arrowDown : arrowUp) : ""}</button>`
+      : c.label;
+    return `<th scope="col" class="${c.opt ? "opt" : ""}"${aria}>${inner}</th>`;
+  }).join("");
+  const body = rows.map((i) => {
+    const n = nextAction(i);
+    const u = n ? urgency(n.date) : "";
+    const score = scoreHTML(i) || '<span class="muted">—</span>';
+    const pay = i.kind === "offre" ? payHTML(i) : '<span class="muted">—</span>';
+    const when = n ? `<span class="${u ? "is-" + u : ""}" title="${esc(n.label)}">${relative(n.date)}</span>` : '<span class="muted">—</span>';
+    return `<tr data-id="${i.id}" class="${state.openId === i.id ? "current" : ""} ${i.status === "clos" ? "closed" : ""}">
+      <td class="t-score">${score}</td>
+      <td class="t-title"><button class="row-open" type="button">${esc(typo(i.title))}</button>${isNew(i) ? '<span class="new-dot" title="Nouveau depuis ta dernière visite"></span>' : ""}<span class="t-org">${esc(i.org)}</span></td>
+      <td class="opt"><span class="kind kind-${i.kind}">${kindLabel(i)}</span></td>
+      <td>${esc(placeShort(i))}</td>
+      <td class="t-nowrap">${pay}</td>
+      <td class="opt t-small">${esc(i.duration || "") || '<span class="muted">—</span>'}</td>
+      <td class="t-nowrap">${when}</td>
+      <td class="t-nowrap">${COLUMN_BY_ID[i.status].title}</td>
+      <td class="opt t-nowrap">${i.seen ? esc(shortDate(i.seen)) : ""}</td>
+    </tr>`;
+  }).join("");
+  $("#table").innerHTML = rows.length
+    ? `<table class="items-table"><caption class="visually-hidden">${plural(rows.length, "fiche", "fiches")}, triées par ${SORTS[state.sort].label.toLowerCase()}</caption><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`
+    : `<p class="column-empty">Aucune fiche ne correspond.</p>`;
+}
+
+function setSort(key, { toggle = false } = {}) {
+  if (toggle && state.sort === key) state.sortDir = -state.sortDir;
+  else { state.sort = key; state.sortDir = 1; }
+  localStorage.setItem("filon-sort", state.sort);
+  $("#sort-select").value = state.sort;
+  renderBoard();
+}
+function setLayout(layout) {
+  state.layout = layout;
+  localStorage.setItem("filon-layout", layout);
+  document.querySelectorAll("[data-layout]").forEach((x) => x.setAttribute("aria-checked", x.dataset.layout === layout));
+  renderBoard();
+}
+
+function renderAgenda() {
+  const all = items().map((i) => ({ item: i, n: nextAction(i) })).filter(({ n }) => n).sort((a, b) => a.n.date.localeCompare(b.n.date));
+  const due = all.filter(({ n }) => daysBetween(todayISO(), n.date) <= AGENDA_DAYS);
+  const chip = ({ item, n }) => {
+    const u = urgency(n.date);
+    return `<button class="agenda-item ${u ? "chip-" + u : ""}" data-open="${item.id}">${n.kind === "deadline" ? icons.flag : icons.clock}<span>${esc(n.label)} · ${esc(orgShort(item))}</span><span class="when">${relative(n.date)}</span></button>`;
+  };
+  const el = $("#agenda");
+  if (due.length) {
+    el.innerHTML = `<span class="agenda-label">Cette semaine</span>${due.map(chip).join("")}`;
+  } else if (all.length) {
+    el.innerHTML = `<span class="agenda-label">Cette semaine</span><span class="agenda-empty">Rien d’urgent. À venir :</span>${all.slice(0, 3).map(chip).join("")}`;
+  } else {
+    el.innerHTML = `<span class="agenda-label">Cette semaine</span><span class="agenda-empty">Aucune échéance. Passe une carte dans « À faire » pour commencer.</span>`;
+  }
+}
+
+/* ---------- drag and drop ---------- */
+function setupDnD() {
+  const board = $("#board");
+  let dragId = null;
+  board.addEventListener("dragstart", (e) => {
+    const card = e.target.closest(".card");
+    if (!card) return;
+    dragId = card.dataset.id;
+    card.classList.add("dragging");
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData("text/plain", dragId);
+  });
+  const clear = () => board.querySelectorAll(".column.drop").forEach((c) => c.classList.remove("drop"));
+  board.addEventListener("dragend", (e) => { e.target.closest(".card")?.classList.remove("dragging"); clear(); dragId = null; });
+  board.addEventListener("dragover", (e) => {
+    const col = e.target.closest(".column");
+    if (!col || !dragId) return;
+    e.preventDefault();
+    if (!col.classList.contains("drop")) { clear(); col.classList.add("drop"); }
+  });
+  board.addEventListener("dragleave", (e) => {
+    const col = e.target.closest(".column");
+    if (col && !col.contains(e.relatedTarget)) col.classList.remove("drop");
+  });
+  board.addEventListener("drop", (e) => {
+    const col = e.target.closest(".column");
+    if (!col || !dragId) return;
+    e.preventDefault();
+    clear();
+    const id = dragId;
+    dragId = null;
+    moveTo(id, col.dataset.col);
+  });
+}
+
+/* ---------- saving ---------- */
+async function saveItem(id, patch) {
+  const res = await api(`/api/item/${id}`, patch);
+  state.data.suivi.items[id] = res.entry;
+  return res.entry;
+}
+/** Save, and say so when it fails instead of failing silently. */
+async function trySave(id, patch, stateEl) {
+  try {
+    const e = await saveItem(id, patch);
+    if (stateEl) stateEl.textContent = "Enregistré";
+    return e;
+  } catch (err) {
+    if (stateEl) stateEl.textContent = `Échec : ${err.message}`;
+    toast(`Échec de l’enregistrement : ${err.message}`);
+    return null;
+  }
+}
+
+/* ---------- status changes ---------- */
+function askCloseReason() {
+  const dlg = $("#close-dialog");
+  return new Promise((resolve) => {
+    dlg.returnValue = "";
+    dlg.showModal();
+    dlg.addEventListener("close", function onClose() {
+      dlg.removeEventListener("close", onClose);
+      resolve(dlg.returnValue === "ok" ? dlg.querySelector('input[name="reason"]:checked').value : null);
+    });
+  });
+}
+
+/** reason: a close reason known in advance (annonce retirée), so the dialog is not needed. */
+async function moveTo(id, status, { reason: knownReason } = {}) {
+  const item = itemById(id);
+  if (!item || item.status === status) return;
+  const today = todayISO();
+  const before = { status: item.status, closeReason: entry(id).closeReason ?? null, nextAction: entry(id).nextAction ?? null };
+  const patch = { status };
+  let historyText = `Passé en « ${COLUMN_BY_ID[status].title} »`;
+  let note = "";
+
+  if (status === "clos") {
+    const reason = knownReason || await askCloseReason();
+    if (!reason) return;
+    patch.closeReason = reason;
+    patch.nextAction = null;
+    historyText = `Clos : ${reason}`;
+  } else if (status === "envoye") {
+    historyText = item.kind === "offre" ? "Candidature envoyée" : "Premier message envoyé";
+    if (!before.nextAction?.date || before.nextAction.date <= today) {
+      patch.nextAction = { date: addDays(today, FOLLOW_UP_DAYS), label: "Relancer" };
+      note = ` · relance ${relative(patch.nextAction.date)}`;
+    }
+  } else if (status === "relance") {
+    historyText = "Relance envoyée";
+    patch.nextAction = { date: addDays(today, FOLLOW_UP_DAYS), label: "Clore si toujours sans réponse" };
+    note = ` · à clore ${relative(patch.nextAction.date)} sans réponse`;
+  } else if (status === "discussion") {
+    historyText = "Réponse reçue";
+  }
+  patch.historyAdd = { date: today, text: historyText };
+  const auto = autoRequest(item, status);
+  if (auto) { patch.demandes = auto.demandes; note += auto.note; }
+
+  try {
+    const e = await saveItem(id, patch);
+    item.status = status;
+    rerender(id);
+    const historyIndex = (e.history || []).length - 1;
+    toast(`${orgShort(item)} → ${COLUMN_BY_ID[status].title}${note}`, async () => {
+      await saveItem(id, { status: before.status, closeReason: before.closeReason, nextAction: before.nextAction, historyRemove: historyIndex,
+        ...(auto && { demandes: { [auto.kind]: null } }) });
+      item.status = before.status;
+      rerender(id);
+    });
+  } catch (err) {
+    toast(`Échec : ${err.message}`);
+  }
+}
+
+function rerender(id) {
+  renderBoard();
+  if (state.openId && (!id || state.openId === id)) renderPanel();
+}
+
+/* ---------- panel ---------- */
+function openPanel(id) {
+  state.openId = id;
+  $("#panel").hidden = false;
+  document.body.classList.add("panel-open");
+  renderPanel();
+  renderBoard();
+  $("#panel .panel-close")?.focus({ preventScroll: true });
+  // keep the card visible inside its own column, without scrolling the page
+  const card = document.querySelector(`.card[data-id="${id}"]`);
+  const body = card?.closest(".column-body");
+  if (body) {
+    const top = card.offsetTop - body.offsetTop;
+    if (top < body.scrollTop || top + card.offsetHeight > body.scrollTop + body.clientHeight) body.scrollTop = top - 8;
+  }
+}
+function closePanel() {
+  const id = state.openId;
+  state.openId = null;
+  $("#panel").hidden = true;
+  document.body.classList.remove("panel-open");
+  renderBoard();
+  if (id) document.querySelector(`.card[data-id="${id}"] .card-open`)?.focus();
+}
+
+function renderPanel() {
+  const item = itemById(state.openId);
+  if (!item) return closePanel();
+  const e = entry(item.id);
+  const facts = [];
+  const fact = (k, v) => v && facts.push(`<dt>${k}</dt><dd>${v}</dd>`);
+  const fiche = item.kind === "offre" ? ficheOf(item.id) : null;
+  if (item.kind === "offre") {
+    ficheFacts(item).forEach(([k, v]) => fact(k, esc(v)));
+    fact("Note", item.score != null ? `${pipsHTML(item.score)} <span class="linked-sub">${item.score} sur 5</span>` : "");
+    fact("Affinité", affinityFact(item));
+    fact("Reste après loyer", restHTML(item));
+    if (item.ethics) fact("Éthique", `${item.ethics.mark} ${esc(item.ethics.text)}`);
+    fact("À mettre en avant", esc(item.project));
+  } else {
+    fact("Lieu", esc(item.place));
+    fact("Priorité", item.priority != null ? `P${item.priority}${item.priority === 1 ? " · à contacter en premier" : ""}` : "");
+    fact("Article", esc(item.paper));
+    if (item.contactDate) fact("Contacté le", esc(dayLabel(item.contactDate)));
+  }
+  fact("Remarques", esc(humanDates(item.remarks)));
+
+  const statusOptions = COLUMNS.map((c, i) => `<option value="${c.id}" ${c.id === item.status ? "selected" : ""}>${i + 1}. ${c.title}</option>`).join("");
+
+  const history = (e.history || []).map((h, i) => ({ h, i })).sort((a, b) => String(a.h.date || "").localeCompare(String(b.h.date || "")) || a.i - b.i).map(({ h, i }) => `
+    <li><span class="date">${esc(shortDate(h.date))}</span><span class="grow">${esc(h.text)}</span>
+    <button class="btn ghost small remove" data-history-remove="${i}" aria-label="Supprimer « ${esc(h.text)} »" title="Supprimer">${icons.close}</button></li>`).reverse().join("");
+
+  const pieces = (e.pieces || []).map((p, i) => `
+    <li>${icons.file}<span class="grow">${esc(p)}</span>
+    <button class="btn ghost small" data-open-file="${esc(p)}">Ouvrir</button>
+    <button class="btn ghost small remove" data-piece-remove="${i}" aria-label="Retirer ${esc(p)}" title="Retirer">${icons.close}</button></li>`).join("");
+  const pieceOptions = state.data.pieces.filter((p) => !(e.pieces || []).includes(p)).map((p) => `<option value="${esc(p)}">${esc(p)}</option>`).join("");
+
+  const manual = new Set(e.links || []);
+  const linked = linkedIds(item).map(itemById);
+  const linkedHTML = linked.map((o) => `
+    <li><button class="linked-btn grow" data-open="${o.id}">
+      <span class="linked-name">${esc(typo(o.title))}</span><br><span class="linked-sub">${kindLabel(o)} · ${esc(orgShort(o))} · ${COLUMN_BY_ID[o.status].title}</span>
+    </button>${manual.has(o.id) ? `<button class="btn ghost small remove" data-link-remove="${o.id}" aria-label="Retirer le lien avec ${esc(o.title)}" title="Retirer le lien">${icons.close}</button>` : ""}</li>`).join("");
+  const linkOptions = items().filter((o) => o.id !== item.id && !linked.includes(o))
+    .map((o) => [orgShort(o), o]).sort((a, b) => collator.compare(a[0], b[0])).map(([, o]) => o)
+    .map((o) => `<option value="${o.id}">${esc(orgShort(o))} · ${esc(o.title)}</option>`).join("");
+
+  const nHist = (e.history || []).length, nPieces = (e.pieces || []).length;
+
+  $("#panel-inner").innerHTML = `
+    <div class="panel-top">
+      <div>
+        <h2 class="panel-title" id="panel-title">${esc(typo(item.title))}</h2>
+        <p class="panel-sub">${kindHTML(item)}${SEP}${esc(item.org)}</p>
+      </div>
+      <button class="icon-btn panel-close" type="button" aria-label="Fermer la fiche (Échap)" title="Fermer (Échap)">${icons.close}</button>
+    </div>
+
+    ${onlineBannerHTML(item, { withClose: true })}
+    ${fiche?.en_bref ? `<p class="fiche-lead">${esc(fiche.en_bref)}</p>` : ""}
+    <dl class="facts">${facts.join("")}</dl>
+    ${fiche ? `<div class="fiche">${ficheSections(item)}</div>` : ""}
+
+    <div class="panel-actions">
+      <label class="visually-hidden" for="status-select">Étape</label>
+      <select class="status-select" id="status-select">${statusOptions}</select>
+      ${extLinkHTML(item, item.kind === "offre" ? "Voir l’offre" : "Page publique")}
+      ${item.kind === "offre" ? `<button class="btn" type="button" data-compare="${item.id}" aria-pressed="${compareHas(item.id)}">${compareHas(item.id) ? "Retirer de la comparaison" : "Comparer"}</button>` : ""}
+    </div>
+
+    ${duplicatesHTML(item)}
+    ${questionsSectionHTML(item)}
+    ${prepSectionsHTML(item)}
+
+    ${item.kind === "contact" && item.hook ? `<section class="panel-section"><h3>Accroche</h3><p class="hook">${esc(item.hook)}</p></section>` : ""}
+
+    <section class="panel-section">
+      <h3>Prochaine action <span class="aside" id="next-state"></span></h3>
+      <form class="next-form" id="next-form">
+        <label class="visually-hidden" for="next-date">Date</label>
+        <input type="date" id="next-date" value="${esc(e.nextAction?.date || "")}">
+        <label class="visually-hidden" for="next-label">Action</label>
+        <input type="text" id="next-label" placeholder="Relancer, préparer l’entretien…" value="${esc(e.nextAction?.label || "")}">
+        <button class="btn small" type="button" id="next-done" ${e.nextAction ? "" : "disabled"}>${icons.check} Fait</button>
+      </form>
+    </section>
+
+    <section class="panel-section">
+      <h3>Brouillon <span class="aside" id="draft-state"></span></h3>
+      <div id="draft-slot"><p class="empty">Chargement…</p></div>
+    </section>
+
+    <section class="panel-section">
+      <h3>Notes <span class="aside" id="notes-state"></span></h3>
+      <label class="visually-hidden" for="notes">Notes</label>
+      <textarea class="notes" id="notes" placeholder="Ce que tu as appris, à qui tu as parlé…">${esc(e.notes || "")}</textarea>
+    </section>
+
+    ${journalSectionHTML(item)}
+
+    <details class="panel-section" ${nHist ? "open" : ""}>
+      <summary>Historique <span class="count">${nHist || ""}</span></summary>
+      ${history ? `<ul class="list">${history}</ul>` : `<p class="empty">Aucun échange enregistré.</p>`}
+      <form class="row add-row" id="history-form">
+        <label class="visually-hidden" for="history-text">Nouvelle entrée</label>
+        <input type="text" id="history-text" placeholder="Réponse reçue, appel prévu…">
+        <button class="btn small" type="submit">Ajouter</button>
+      </form>
+    </details>
+
+    <details class="panel-section" ${nPieces ? "open" : ""}>
+      <summary>Pièces envoyées <span class="count">${nPieces || ""}</span></summary>
+      ${pieces ? `<ul class="list">${pieces}</ul>` : `<p class="empty">Aucune pièce associée.</p>`}
+      ${pieceOptions ? `<form class="row add-row" id="piece-form">
+        <label class="visually-hidden" for="piece-select">Ajouter une pièce</label>
+        <select id="piece-select"><option value="">Choisir un fichier…</option>${pieceOptions}</select>
+        <button class="btn small" type="submit">Ajouter</button>
+      </form>` : ""}
+    </details>
+
+    <details class="panel-section" ${linked.length ? "open" : ""}>
+      <summary>Fiches liées <span class="count">${linked.length || ""}</span></summary>
+      ${linkedHTML ? `<ul class="list">${linkedHTML}</ul>` : `<p class="empty">Aucune autre fiche de cette structure.</p>`}
+      <form class="row add-row" id="link-form">
+        <label class="visually-hidden" for="link-select">Lier une fiche</label>
+        <select id="link-select"><option value="">Lier une autre fiche…</option>${linkOptions}</select>
+        <button class="btn small" type="submit">Lier</button>
+      </form>
+    </details>`;
+
+  bindPanel(item);
+  loadDraft(item);
+  loadPrepDocs(item);
+}
+
+async function loadDraft(item) {
+  let text = null;
+  try { text = (await api(`/api/draft/${item.id}`)).text; } catch { /* shown as empty */ }
+  if (state.openId !== item.id) return;
+  const slot = $("#draft-slot");
+  if (text == null) {
+    slot.innerHTML = `<p class="empty">La veille rédige un brouillon pour les offres notées 4 ou 5 et les contacts P1.</p>
+      <button class="btn small add-row" id="draft-create" type="button">Écrire un brouillon</button>`;
+    $("#draft-create").addEventListener("click", () => { renderDraftEditor(item, ""); $("#draft").focus(); });
+    return;
+  }
+  renderDraftEditor(item, text);
+}
+
+function renderDraftEditor(item, text) {
+  $("#draft-slot").innerHTML = `
+    <label class="visually-hidden" for="draft">Brouillon</label>
+    <textarea class="draft" id="draft">${esc(text)}</textarea>
+    <div class="row add-row"><button class="btn small" id="draft-copy" type="button">${icons.copy} Copier le brouillon</button></div>`;
+  const ta = $("#draft");
+  const save = debounce(async () => {
+    try { await api(`/api/draft/${item.id}`, { text: ta.value }); $("#draft-state").textContent = "Enregistré"; item.hasDraft = true; }
+    catch (err) { $("#draft-state").textContent = `Échec : ${err.message}`; }
+  }, 600);
+  ta.addEventListener("input", () => { $("#draft-state").textContent = "Enregistrement…"; save(); });
+  $("#draft-copy").addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(ta.value); toast("Brouillon copié"); }
+    catch { ta.select(); toast("Texte sélectionné : Ctrl+C pour copier"); }
+  });
+}
+
+function bindPanel(item) {
+  const id = item.id;
+  $("#panel .panel-close").addEventListener("click", closePanel);
+
+  $("#status-select").addEventListener("change", async (ev) => {
+    const target = ev.target.value;
+    ev.target.value = item.status;           // stays until the move succeeds
+    await moveTo(id, target);
+  });
+
+  const saveNext = debounce(async () => {
+    const date = $("#next-date").value, label = $("#next-label").value.trim();
+    const ok = await trySave(id, { nextAction: date ? { date, label: label || "Prochaine action" } : null }, $("#next-state"));
+    if (!ok) return;
+    $("#next-done").disabled = !date;
+    renderBoard();
+  }, 500);
+  $("#next-date").addEventListener("change", () => { $("#next-state").textContent = "Enregistrement…"; saveNext(); });
+  $("#next-label").addEventListener("input", () => { $("#next-state").textContent = "Enregistrement…"; saveNext(); });
+  $("#next-form").addEventListener("submit", (ev) => ev.preventDefault());
+  $("#next-done").addEventListener("click", async () => {
+    const prev = entry(id).nextAction;
+    if (!prev) return;
+    const e = await trySave(id, { nextAction: null, historyAdd: { date: todayISO(), text: `Fait : ${prev.label}` } });
+    if (!e) return;
+    const idx = e.history.length - 1;
+    rerender(id);
+    toast("Action terminée", async () => { await saveItem(id, { nextAction: prev, historyRemove: idx }); rerender(id); });
+  });
+
+  const notes = $("#notes");
+  const saveNotes = debounce(() => trySave(id, { notes: notes.value }, $("#notes-state")), 600);
+  notes.addEventListener("input", () => { $("#notes-state").textContent = "Enregistrement…"; saveNotes(); });
+
+  $("#history-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const text = $("#history-text").value.trim();
+    if (!text) return $("#history-text").focus();
+    if (await trySave(id, { historyAdd: { date: todayISO(), text } })) { renderPanel(); $("#history-text")?.focus(); }
+  });
+  $("#piece-form")?.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const p = $("#piece-select").value;
+    if (!p) return $("#piece-select").focus();
+    if (await trySave(id, { pieces: [...(entry(id).pieces || []), p] })) renderPanel();
+  });
+  $("#link-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const other = $("#link-select").value;
+    if (!other) return $("#link-select").focus();
+    if (await trySave(id, { links: [...(entry(id).links || []), other] })) rerender(id);
+  });
+}
+
+/** Delegated clicks inside the panel, bound once. */
+function setupPanelClicks() {
+  $("#panel-inner").addEventListener("click", async (ev) => {
+    const id = state.openId;
+    const t = ev.target.closest("button");
+    if (!id || !t) return;
+    const e = entry(id);
+    if (t.dataset.historyRemove !== undefined) {
+      const idx = Number(t.dataset.historyRemove);
+      const removed = e.history[idx];
+      if (!(await trySave(id, { historyRemove: idx }))) return;
+      renderPanel();
+      toast("Entrée supprimée", async () => {
+        await saveItem(id, { historyAdd: removed });   // shown sorted by date, so the end of the list is fine
+        renderPanel();
+      });
+    } else if (t.dataset.pieceRemove !== undefined) {
+      const prev = [...(e.pieces || [])];
+      const list = prev.filter((_, i) => i !== Number(t.dataset.pieceRemove));
+      if (!(await trySave(id, { pieces: list }))) return;
+      renderPanel();
+      toast("Pièce retirée", async () => { await saveItem(id, { pieces: prev }); renderPanel(); });
+    } else if (t.dataset.openFile) {
+      try { await api("/api/open", { path: t.dataset.openFile }); toast("Ouverture du fichier…"); }
+      catch (err) { toast(`Impossible d’ouvrir le fichier : ${err.message}`); }
+    } else if (t.dataset.linkRemove) {
+      const other = t.dataset.linkRemove;
+      const prevMine = [...(e.links || [])], prevOther = [...(entry(other).links || [])];
+      if (!(await trySave(id, { links: prevMine.filter((x) => x !== other) }))) return;
+      if (prevOther.includes(id)) await trySave(other, { links: prevOther.filter((x) => x !== id) });
+      rerender(id);
+      toast("Lien retiré", async () => { await saveItem(id, { links: prevMine }); await saveItem(other, { links: prevOther }); rerender(id); });
+    } else if (t.dataset.open) {
+      openPanel(t.dataset.open);
+    }
+  });
+}
+
+/* ---------- markdown (the subset the veille writes) ---------- */
+function inline(md) {
+  let s = esc(typo(md));
+  s = s.replace(/`([^`]+)`/g, "<code>$1</code>");
+  s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+  s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+  s = s.replace(/(^|[\s(])\*([^*\s][^*]*)\*/g, "$1<em>$2</em>");
+  s = s.replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g, '$1<a href="$2" target="_blank" rel="noopener noreferrer">$2</a>');
+  return s;
+}
+function markdown(src) {
+  const lines = src.replace(/\r/g, "").split("\n");
+  const out = [];
+  let i = 0;
+  const isTable = (l) => /^\s*\|.*\|\s*$/.test(l);
+  const isList = (l) => /^(\s*)([-*]|\d+\.)\s+/.test(l);
+  while (i < lines.length) {
+    const l = lines[i];
+    if (!l.trim()) { i++; continue; }
+    let m;
+    if ((m = l.match(/^(#{1,4})\s+(.*)$/))) {
+      out.push(`<h${m[1].length}>${inline(m[2])}</h${m[1].length}>`); i++; continue;
+    }
+    if (isTable(l)) {
+      const rows = [];
+      while (i < lines.length && isTable(lines[i])) rows.push(lines[i++]);
+      const cells = (r) => r.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+      const head = cells(rows[0]);
+      const body = rows.slice(1).filter((r) => !/^\s*\|?\s*:?-{2,}/.test(r));
+      out.push(`<div class="table-wrap"><table><thead><tr>${head.map((c) => `<th>${inline(c)}</th>`).join("")}</tr></thead><tbody>${body.map((r) => `<tr>${cells(r).map((c) => `<td>${inline(c)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`);
+      continue;
+    }
+    if (isList(l)) {
+      const stack = [];
+      let html = "";
+      while (i < lines.length && (isList(lines[i]) || (lines[i].trim() && /^\s{2,}/.test(lines[i]) && stack.length))) {
+        const lm = lines[i].match(/^(\s*)([-*]|\d+\.)\s+(.*)$/);
+        if (!lm) { html += " " + inline(lines[i].trim()); i++; continue; }
+        const depth = Math.floor(lm[1].length / 2);
+        const tag = /\d/.test(lm[2]) ? "ol" : "ul";
+        while (stack.length > depth + 1) html += `</li></${stack.pop()}>`;
+        if (stack.length === depth + 1) html += "</li>";
+        while (stack.length < depth + 1) { html += `<${tag}>`; stack.push(tag); }
+        html += `<li>${inline(lm[3])}`;
+        i++;
+      }
+      while (stack.length) html += `</li></${stack.pop()}>`;
+      out.push(html);
+      continue;
+    }
+    const para = [];
+    while (i < lines.length && lines[i].trim() && !/^#{1,4}\s/.test(lines[i]) && !isTable(lines[i]) && !isList(lines[i])) para.push(lines[i++].trim());
+    out.push(`<p>${inline(para.join(" "))}</p>`);
+  }
+  return out.join("\n");
+}
+
+/* ---------- digests ---------- */
+function digestDate(name) { return name.match(/(\d{4}-\d{2}-\d{2})/)?.[1] || null; }
+function renderDigestList() {
+  const list = $("#digest-list");
+  const names = state.data.digests;
+  if (!names.length) {
+    list.innerHTML = `<li><p class="hint">Aucun résumé pour l’instant.</p></li>`;
+    $("#digest-body").innerHTML = `<p>Le premier résumé apparaîtra après le prochain passage de la veille.</p>`;
+    return;
+  }
+  const prev = state.prevVisit?.slice(0, 10);
+  list.innerHTML = names.map((n) => {
+    const d = digestDate(n);
+    const fresh = prev && d && d > prev;
+    return `<li><button data-digest="${esc(n)}" aria-current="${state.digest === n}">
+      <span>${d ? esc(fmtLong.format(new Date(d + "T12:00:00"))) : esc(n)}</span>${fresh ? '<span class="new">nouveau</span>' : ""}</button></li>`;
+  }).join("");
+}
+async function showDigest(name) {
+  state.digest = name;
+  renderDigestList();
+  const body = $("#digest-body");
+  try {
+    const res = await fetch(`/api/digest/${encodeURIComponent(name)}`);
+    if (!res.ok) throw new Error();
+    body.innerHTML = markdown(await res.text());
+  } catch {
+    body.innerHTML = "<p>Impossible de lire ce résumé. Vérifie que Filon tourne toujours.</p>";
+  }
+}
+
+/* ---------- stats ---------- */
+function bars(rows) {
+  const max = Math.max(1, ...rows.map((r) => r.value));
+  return rows.map((r) => `
+    <div class="bar-row">
+      <span class="bar-label" title="${esc(r.label)}">${esc(r.label)}</span>
+      <span class="bar-track" aria-hidden="true"><span class="bar-fill ${r.value ? "" : "zero"}" style="width:${(r.value / max) * 100}%"></span></span>
+      <span class="bar-value">${r.value}</span>
+    </div>`).join("");
+}
+function renderStats() {
+  const all = items();
+  const reasonOf = (i) => entry(i.id).closeReason;
+  const sent = all.filter((i) => ["envoye", "relance", "discussion"].includes(i.status) || (i.status === "clos" && ["refus", "sans suite", "acceptée"].includes(reasonOf(i))));
+  const answered = sent.filter((i) => i.status === "discussion" || (i.status === "clos" && ["refus", "acceptée"].includes(reasonOf(i))));
+  const waiting = all.filter((i) => ["envoye", "relance"].includes(i.status)).length;
+  const due = all.filter((i) => { const n = nextAction(i); return n && daysBetween(todayISO(), n.date) <= 0; });
+  const offers = all.filter((i) => i.kind === "offre");
+  const contacts = all.filter((i) => i.kind === "contact");
+  const rate = sent.length >= 3 ? `${Math.round((answered.length / sent.length) * 100)} %` : "—";
+  const rateSub = sent.length >= 3
+    ? `${plural(answered.length, "réponse", "réponses")} sur ${plural(sent.length, "envoi", "envois")}`
+    : `calculé à partir de 3 envois (${plural(waiting, "en attente", "en attente")})`;
+
+  $("#stats").innerHTML = `
+    <div class="ledger">
+      <div><div class="ledger-value">${all.length}</div><div class="ledger-label">Fiches suivies</div><div class="ledger-sub">${plural(offers.length, "offre", "offres")} · ${plural(contacts.length, "contact", "contacts")}</div></div>
+      <div><div class="ledger-value">${sent.length}</div><div class="ledger-label">Envois</div><div class="ledger-sub">${all.filter((i) => i.status === "a_faire").length} encore à faire</div></div>
+      <div><div class="ledger-value">${rate}</div><div class="ledger-label">Taux de réponse</div><div class="ledger-sub">${rateSub}</div></div>
+      <div><div class="ledger-value">${due.length}</div><div class="ledger-label">Actions dues aujourd’hui</div><div class="ledger-sub">relances et dates limites</div></div>
+    </div>
+    <div class="charts">
+      <section class="chart"><h2>Où en sont les fiches</h2>${bars(COLUMNS.map((c) => ({ label: c.title, value: all.filter((i) => i.status === c.id).length })))}</section>
+      <section class="chart"><h2>Offres par note</h2>${bars([5, 4, 3, 2, 1].map((n) => ({ label: `${n} sur 5`, value: offers.filter((o) => o.score === n).length })))}</section>
+      ${questionsChartHTML(offers)}
+      <section class="chart"><h2>Contacts</h2>${bars([
+        { label: "Privé", value: contacts.filter((c) => c.type === "privé").length },
+        { label: "Académique", value: contacts.filter((c) => c.type === "académique").length },
+        { label: "Priorité 1", value: contacts.filter((c) => c.priority === 1).length },
+        { label: "Déjà contactés", value: contacts.filter((c) => !["nouveau", "a_faire"].includes(c.status)).length },
+      ])}</section>
+    </div>
+    ${besoinsHTML()}
+    ${tasteStatsHTML()}`;
+}
+
+function questionsChartHTML(offers) {
+  const q = (o, k) => entry(o.id).questions?.[k];
+  const asked = (k) => offers.filter((o) => q(o, k)).length;
+  if (!asked("duree") && !asked("paie")) return "";
+  return `<section class="chart"><h2>Questions aux recruteurs</h2>${bars([
+    { label: "Durée demandée", value: asked("duree") },
+    { label: "Durée acceptée", value: offers.filter((o) => q(o, "duree")?.etat === "oui").length },
+    { label: "Durée refusée", value: offers.filter((o) => q(o, "duree")?.etat === "non").length },
+    { label: "Rémunération demandée", value: asked("paie") },
+    { label: "Montant obtenu", value: offers.filter((o) => q(o, "paie")?.montant != null).length },
+  ])}</section>`;
+}
+
+/* ---------- profil ---------- */
+let profilDirty = false;
+async function loadProfil() {
+  try {
+    const { text } = await api("/api/profil");
+    $("#profil-text").value = text;
+    $("#profil-preview").innerHTML = markdown(text);
+    profilDirty = false;
+    $("#profil-state").textContent = "";
+  } catch (err) {
+    $("#profil-state").textContent = `Lecture impossible : ${err.message}`;
+  }
+}
+function setupProfil() {
+  const ta = $("#profil-text");
+  const preview = debounce(() => { $("#profil-preview").innerHTML = markdown(ta.value); }, 200);
+  ta.addEventListener("input", () => { profilDirty = true; $("#profil-state").textContent = "Modifications non enregistrées"; preview(); });
+  const save = async () => {
+    try { await api("/api/profil", { text: ta.value }); profilDirty = false; $("#profil-state").textContent = "Enregistré"; toast("Profil enregistré"); }
+    catch (err) { $("#profil-state").textContent = `Échec : ${err.message}`; }
+  };
+  $("#profil-save").addEventListener("click", save);
+  ta.addEventListener("keydown", (e) => { if ((e.ctrlKey || e.metaKey) && e.key === "s") { e.preventDefault(); save(); } });
+  window.addEventListener("beforeunload", (e) => { if (profilDirty) { e.preventDefault(); e.returnValue = ""; } });
+  window.addEventListener("pagehide", flushSaves);   // in a browser tab: best effort
+}
+
+/* ---------- views ---------- */
+function showView(view, { push = true } = {}) {
+  if (state.view === "profil" && view !== "profil" && profilDirty
+      && !confirm("Le profil a des modifications non enregistrées. Quitter quand même ?")) {
+    if (!push) history.pushState(null, "", "#profil");
+    return;
+  }
+  if (view !== "profil") profilDirty = false;
+  state.view = view;
+  document.querySelectorAll(".tab").forEach((t) => t.setAttribute("aria-current", t.dataset.view === view ? "page" : "false"));
+  document.querySelectorAll(".view").forEach((v) => (v.hidden = v.id !== `view-${view}`));
+  if (view !== "board" && state.openId) closePanel();
+  if (view === "board") renderBoard();
+  if (view === "digests") {
+    renderOnlineStatus();
+    const h = state.data.reglages?.veille_horaires;
+    $("#veille-hint").textContent = h ? `La veille passe : ${h}.` : "La veille passe aux horaires de tes tâches planifiées dans Claude Code.";
+    $("#veille-runs").innerHTML = veilleRunsHTML();
+    if (!state.digest && state.data.digests.length) showDigest(state.data.digests[0]); else renderDigestList();
+  }
+  if (view === "stats") renderStats();
+  if (view === "profil" && !profilDirty) loadProfil();
+  if (view === "setup") renderSetup();
+  if (push && location.hash.slice(1) !== view) history.pushState(null, "", `#${view}`);
+}
+
+/* ---------- theme ---------- */
+const THEMES = ["auto", "light", "dark"];
+const THEME_LABEL = { auto: "automatique", light: "clair", dark: "sombre" };
+const THEME_ICON = { auto: icons.auto, light: icons.sun, dark: icons.moon };
+function applyTheme(t) {
+  if (t === "auto") delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t;
+  localStorage.setItem("filon-theme", t);
+  const b = $("#theme-btn");
+  b.innerHTML = THEME_ICON[t];
+  b.setAttribute("aria-label", `Thème ${THEME_LABEL[t]}, changer`);
+  b.title = `Thème ${THEME_LABEL[t]} (cliquer pour changer)`;
+}
+
+/* ---------- keyboard ---------- */
+/** Typing text somewhere: a checkbox or a radio with focus does not count. */
+function typing() { return document.activeElement?.matches?.('textarea, select, input:not([type="checkbox"], [type="radio"])') ?? false; }
+function setupKeys() {
+  document.addEventListener("keydown", (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (document.querySelector("dialog[open]") || document.body.classList.contains("tri-on") || state.view === "setup") return;
+    if (e.key === "Escape" && state.openId) { closePanel(); return; }
+    if (state.view !== "board" || typing()) return;
+    if (e.key === "/") { e.preventDefault(); $("#search").focus(); return; }
+    if (e.key === "j" || e.key === "k") {
+      const order = visibleOrder();
+      if (!order.length) return;
+      const i = order.findIndex((x) => x.id === state.openId);
+      const next = i < 0 ? 0 : (i + (e.key === "j" ? 1 : -1) + order.length) % order.length;
+      e.preventDefault();
+      openPanel(order[next].id);
+      return;
+    }
+    if (state.openId && /^[1-6]$/.test(e.key)) {
+      e.preventDefault();
+      moveTo(state.openId, COLUMNS[Number(e.key) - 1].id);
+    }
+  });
+}
+
+/* ---------- boot ---------- */
+function measureMasthead() {
+  const h = $(".masthead").getBoundingClientRect().height;
+  document.documentElement.style.setProperty("--mh", `${Math.round(h)}px`);
+}
+
+async function refresh() { state.data = await api("/api/state"); renderBrand(); }
+const refreshItems = refresh;
+
+function renderBrand() {
+  const r = state.data.reglages || {};
+  const kind = { stage: "stage", alternance: "alternance", emploi: "premier emploi" }[r.recherche] || "candidatures";
+  $(".brand-sub").textContent = state.data.periode ? `${kind} · ${state.data.periode}` : "candidatures";
+}
+
+/** ?fiche=o-12 (from a desktop notification): open that card. Also callable from Filon's window. */
+function openFromLink(id) {
+  if (!id || !itemById(id)) return;
+  if (state.view !== "board") showView("board");
+  openPanel(id);
+}
+window.filonOpen = openFromLink;
+
+async function boot() {
+  applyTheme(localStorage.getItem("filon-theme") || "auto");
+  measureMasthead();
+  new ResizeObserver(() => { measureMasthead(); fitColumns(); }).observe($(".masthead"));
+  window.addEventListener("resize", debounce(fitColumns, 100));
+
+  try {
+    await refresh();
+  } catch (err) {
+    $("#main").innerHTML = `<div class="prose"><h1>Filon ne répond pas</h1><p>Relance l’app depuis le menu des applications (« Filon »). Détail : ${esc(err.message)}.</p></div>`;
+    return;
+  }
+  state.prevVisit = state.data.suivi.last_visit;
+  const prev = state.prevVisit?.slice(0, 10);
+  $("#digest-dot").hidden = !(prev && state.data.digests.some((n) => (digestDate(n) || "") > prev));
+  api("/api/visit", {}).catch(() => {});
+
+  $("#theme-btn").addEventListener("click", () => {
+    const cur = localStorage.getItem("filon-theme") || "auto";
+    applyTheme(THEMES[(THEMES.indexOf(cur) + 1) % THEMES.length]);
+  });
+
+  document.querySelectorAll(".tab[data-view]").forEach((t) => t.addEventListener("click", () => showView(t.dataset.view)));
+  window.addEventListener("popstate", () => {
+    const v = location.hash.slice(1);
+    showView(VIEWS.includes(v) ? v : "board", { push: false });
+  });
+  document.querySelectorAll("[data-kind]").forEach((b) => b.addEventListener("click", () => {
+    state.kind = b.dataset.kind;
+    document.querySelectorAll("[data-kind]").forEach((x) => x.setAttribute("aria-checked", x === b));
+    renderBoard();
+  }));
+  $("#search").addEventListener("input", debounce((e) => { state.query = e.target.value.trim(); renderBoard(); }, 120));
+  $("#show-closed").addEventListener("change", (e) => { state.showClosed = e.target.checked; renderBoard(); });
+  $("#pay-filter").addEventListener("change", (e) => { state.pay = e.target.value; renderBoard(); });
+
+  $("#board").addEventListener("click", (e) => {
+    if (e.target.closest("[data-show-closed]")) { $("#show-closed").checked = true; state.showClosed = true; renderBoard(); return; }
+    if (e.target.closest("summary")) return;
+    const card = e.target.closest(".card");
+    if (card) openPanel(card.dataset.id);
+  });
+  $("#board").addEventListener("toggle", (e) => {
+    const g = e.target.closest?.("[data-group]");
+    if (g) (g.open ? state.foldedGroups.delete(g.dataset.group) : state.foldedGroups.add(g.dataset.group));
+  }, true);
+  $("#table").addEventListener("click", (e) => {
+    const s = e.target.closest("[data-sort]");
+    if (s) return setSort(s.dataset.sort, { toggle: true });
+    const row = e.target.closest("tr[data-id]");
+    if (row) openPanel(row.dataset.id);
+  });
+  document.querySelectorAll("[data-layout]").forEach((b) => b.addEventListener("click", () => setLayout(b.dataset.layout)));
+  const sortSelect = $("#sort-select");
+  sortSelect.innerHTML = Object.entries(SORTS).map(([k, v]) => `<option value="${k}">${v.label}</option>`).join("");
+  if (!SORTS[state.sort]) state.sort = "auto";
+  sortSelect.value = state.sort;
+  sortSelect.addEventListener("change", () => setSort(sortSelect.value));
+  document.querySelectorAll("[data-layout]").forEach((x) => x.setAttribute("aria-checked", x.dataset.layout === state.layout));
+  $("#agenda").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-open]");
+    if (b) openPanel(b.dataset.open);
+  });
+  $("#digest-list").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-digest]");
+    if (b) { showDigest(b.dataset.digest); $("#digest-body").focus(); }
+  });
+  // the veille may have written new files while the tab was in the background
+  document.addEventListener("visibilitychange", async () => {
+    if (document.visibilityState !== "visible" || state.openId || profilDirty) return;
+    try {
+      await refresh();
+      if (state.view === "board") renderBoard();
+      if (state.view === "stats") renderStats();
+      triAfterRefresh();
+    } catch { /* offline */ }
+  });
+
+  setupDnD();
+  setupPanelClicks();
+  setupProfil();
+  setupKeys();
+  const initial = location.hash.slice(1);
+  const configured = !!state.data.reglages?.configure_le;
+  showView(!configured ? "setup" : VIEWS.includes(initial) ? initial : "board", { push: false });
+  setupTri();
+  setupPrep();
+  setupSetup();
+  setupOutils();
+  const fiche = new URLSearchParams(location.search).get("fiche");
+  if (fiche && configured) {
+    history.replaceState(null, "", location.pathname + location.hash);
+    openFromLink(fiche);
+  }
+}
+
+boot();

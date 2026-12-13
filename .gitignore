@@ -1,0 +1,14 @@
+# Liste blanche : tout est ignoré sauf le code. Tes données (donnees/, ou d'anciens fichiers
+# à la racine) ne peuvent donc jamais partir dans un commit par erreur.
+/*
+!/.gitignore
+!/README.md
+!/LICENSE
+!/install.sh
+!/app/
+!/tests/
+!/veille/
+
+__pycache__/
+*.pyc
+/app/server.log

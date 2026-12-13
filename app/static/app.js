@@ -4,13 +4,14 @@
    Filon : client
    ========================================================================== */
 
+/** Each step is a hall of the catalogue: its letter prefixes the code of every card in it (A1, A2…). */
 const COLUMNS = [
-  { id: "nouveau", title: "Nouveau", desc: "Ajouté par la veille" },
-  { id: "a_faire", title: "À faire", desc: "Postuler ou écrire" },
-  { id: "envoye", title: "Envoyé", desc: "En attente de réponse" },
-  { id: "relance", title: "Relancé", desc: "Deuxième message parti" },
-  { id: "discussion", title: "En discussion", desc: "Réponse, entretien" },
-  { id: "clos", title: "Clos", desc: "Refus, sans suite, écarté, accepté" },
+  { id: "nouveau", hall: "A", title: "Nouveau", desc: "Ajouté par la veille" },
+  { id: "a_faire", hall: "B", title: "À faire", desc: "Postuler ou écrire" },
+  { id: "envoye", hall: "C", title: "Envoyé", desc: "En attente de réponse" },
+  { id: "relance", hall: "D", title: "Relancé", desc: "Deuxième message parti" },
+  { id: "discussion", hall: "E", title: "En discussion", desc: "Réponse, entretien" },
+  { id: "clos", hall: "F", title: "Clos", desc: "Refus, sans suite, écarté, accepté" },
 ];
 const COLUMN_BY_ID = Object.fromEntries(COLUMNS.map((c) => [c.id, c]));
 const FOLLOW_UP_DAYS = 10;
@@ -32,6 +33,8 @@ const state = {
   view: "board",
   digest: null,
   watchOpen: false,    // Veille view: the followed companies instead of a digest
+  todayOpen: false,    // the whole list under the route of the day
+  codes: {},           // id -> catalogue code (A1…), set by each board render
 };
 
 /* ---------- utils ---------- */
@@ -237,46 +240,47 @@ function visibleOrder() {
 }
 
 /* ---------- board ---------- */
+/** The veille's note, written as a figure: « 4/5 ». */
 function pipsHTML(score) {
-  const dot = (on) => `<svg viewBox="0 0 10 10" class="${on ? "on" : "off"}" aria-hidden="true"><circle cx="5" cy="5" r="3.8"/></svg>`;
-  return `<span class="pips" role="img" aria-label="Note ${score} sur 5" title="Note ${score} sur 5">${[1, 2, 3, 4, 5].map((n) => dot(n <= score)).join("")}</span>`;
+  return `<span class="score" title="Note de la veille : ${score} sur 5"><span aria-hidden="true">${score}/5</span><span class="visually-hidden">note ${score} sur 5</span></span>`;
 }
 function scoreHTML(item) {
   if (item.kind === "offre") return item.score == null ? "" : pipsHTML(item.score);
   if (item.priority == null) return "";
   return `<span class="prio" title="Priorité ${item.priority} (1 = à contacter en premier)">P${item.priority}</span>`;
 }
-const SEP = ' <span class="sep" aria-hidden="true">·</span> ';
+/** A gap between two facts; the comma is only for screen readers. */
+const SEP = '<span class="sep"><span class="visually-hidden">, </span></span>';
 
+/** Contacts say what they are; offers don't need to, they are most of the board. */
 function kindHTML(item) {
-  const bits = [`<span class="kind kind-${item.kind}">${kindLabel(item)}</span>`];
+  const bits = [];
+  if (item.kind === "contact") bits.push(`<span class="kind">Contact</span>`);
   if (item.type) bits.push(`<span>${esc(item.type)}</span>`);
   if (item.status === "clos" && entry(item.id).closeReason) bits.push(`<span>${esc(entry(item.id).closeReason)}</span>`);
   return bits.join(SEP);
 }
+const isLoved = (item) => item.kind === "offre" && state.data.gouts?.swipes?.[item.id]?.choice === "coeur";
 
+/** A cell of the catalogue: code, title, structure, then one line of facts and the next thing to do.
+    Affinity, links and the rest are in the panel. */
 function cardHTML(item) {
   const n = nextAction(item);
-  const links = linkedIds(item).length;
-  const where = [esc(placeShort(item))];
-  if (item.kind === "offre") where.push(item.payMin == null ? "rémunération inconnue" : esc(item.pay));
+  const facts = [scoreHTML(item), esc(placeShort(item))];
+  if (item.kind === "offre") facts.push(item.payMin == null ? "paie inconnue" : esc(item.pay));
+  const flags = `${onlineHTML(item)}${item.doublons?.length ? `${SEP}<span class="dup-pill" title="Même offre vue ailleurs ? ${esc(item.doublons.join(", "))}">doublon ?</span>` : ""}${repostPillHTML(item)}`;
   const u = n ? urgency(n.date) : "";
   const nextHTML = n
-    ? `<div class="next ${u ? "is-" + u : ""}">${n.kind === "deadline" ? icons.flag : icons.clock}<span class="label" title="${esc(n.label)}">${esc(n.label)}</span><span class="when">${relative(n.date)}</span></div>`
+    ? `<div class="next ${u ? "is-" + u : ""}"><span class="label" title="${esc(n.label)}">${esc(n.label)}</span><span class="when">${relative(n.date)}</span></div>`
     : "";
   const fresh = isNew(item) ? '<span class="new-dot" title="Nouveau depuis ta dernière visite"></span><span class="visually-hidden">, nouveau</span>' : "";
+  const code = state.codes[item.id];
   return `
-    <article class="card ${item.status === "clos" ? "closed" : ""} ${state.openId === item.id ? "current" : ""}" draggable="true" data-id="${item.id}">
-      <h3 class="card-title"><button class="card-open" type="button" aria-expanded="${state.openId === item.id}">${esc(typo(item.title))}</button>${fresh}</h3>
-      <p class="card-org">${esc(item.org)}</p>
-      <div class="card-meta">
-        ${kindHTML(item)}
-        ${scoreHTML(item) ? SEP + scoreHTML(item) : ""}
-        ${affinityHTML(item)}${onlineHTML(item)}
-        ${item.doublons?.length ? `${SEP}<span class="dup-pill" title="Même offre vue ailleurs ? ${esc(item.doublons.join(", "))}">doublon ?</span>` : ""}${repostPillHTML(item)}
-        ${links ? `<span class="links-pill" title="${plural(links, "fiche liée", "fiches liées")} (même structure)">${icons.link}${links}<span class="visually-hidden"> fiches liées</span></span>` : ""}
-      </div>
-      <div class="card-meta">${where.join(SEP)}</div>
+    <article class="card ${item.status === "clos" ? "closed" : ""} ${isLoved(item) ? "loved" : ""} ${state.openId === item.id ? "current" : ""}" draggable="true" data-id="${item.id}">
+      ${code ? `<span class="card-code" aria-hidden="true">${code}</span>` : ""}
+      <h3 class="card-title"><button class="card-open" type="button" aria-expanded="${state.openId === item.id}">${esc(typo(item.title))}</button>${fresh}${isLoved(item) ? '<span class="visually-hidden">, coup de cœur</span>' : ""}</h3>
+      <p class="card-org">${esc(item.org)}${kindHTML(item) ? SEP + kindHTML(item) : ""}</p>
+      <div class="card-meta">${facts.filter(Boolean).join(SEP)}${flags}</div>
       ${nextHTML}
     </article>`;
 }
@@ -294,7 +298,15 @@ function groupsHTML(colItems) {
   }).join("");
 }
 
+/** How many filters hide cards right now, written on the menu button. */
+function renderFilterCount() {
+  const n = (state.kind !== "all") + (state.pay !== "all") + state.showClosed + (state.sort !== "auto" || state.sortDir !== 1);
+  $("#filters-count").textContent = n ? String(n) : "";
+  $("#filters-reset").hidden = !n;
+}
+
 function renderBoard() {
+  renderFilterCount();
   const table = state.layout === "table", orgs = state.layout === "orgs";
   $("#board").hidden = table || orgs;
   $("#table").hidden = !table;
@@ -305,8 +317,11 @@ function renderBoard() {
   const board = $("#board");
   const visible = items().filter(matches);
   board.classList.toggle("closed-folded", !state.showClosed);
+  const byCol = Object.fromEntries(COLUMNS.map((col) => [col.id, columnItems(col.id, visible)]));
+  state.codes = {};
+  COLUMNS.forEach((col) => byCol[col.id].forEach((i, n) => { state.codes[i.id] = `${col.hall}${n + 1}`; }));
   board.innerHTML = COLUMNS.map((col) => {
-    const colItems = columnItems(col.id, visible);
+    const colItems = byCol[col.id];
     const fold = col.id === "clos" && !state.showClosed;
     let body;
     if (fold) {
@@ -322,11 +337,11 @@ function renderBoard() {
     }
     return `
       <section class="column" data-col="${col.id}" aria-labelledby="col-${col.id}">
-        <header class="column-head">
+        <header class="column-head" title="${esc(col.desc)}">
+          <span class="hall" aria-hidden="true">${col.hall}</span>
           <h2 class="column-title" id="col-${col.id}">${col.title}</h2>
-          <span class="column-count">${colItems.length}</span>
+          <span class="column-count">${colItems.length}<span class="visually-hidden"> ${colItems.length > 1 ? "fiches" : "fiche"}</span></span>
         </header>
-        <p class="column-desc">${col.desc}</p>
         <div class="column-body">${body}</div>
       </section>`;
   }).join("");
@@ -409,21 +424,29 @@ function setLayout(layout) {
   renderBoard();
 }
 
+/** The route of the day: the next three things to do, an interview always first, drawn as a pen line. */
+const ROUTE_STOPS = 3;
+const isInterview = ({ item, n }) => item.status === "discussion" || /entretien/i.test(n.label);
 function renderAgenda() {
-  const all = items().map((i) => ({ item: i, n: nextAction(i) })).filter(({ n }) => n).sort((a, b) => a.n.date.localeCompare(b.n.date));
-  const due = all.filter(({ n }) => daysBetween(todayISO(), n.date) <= AGENDA_DAYS);
-  const chip = ({ item, n }) => {
-    const u = urgency(n.date);
-    return `<button class="agenda-item ${u ? "chip-" + u : ""}" data-open="${item.id}">${n.kind === "deadline" ? icons.flag : icons.clock}<span>${esc(n.label)} · ${esc(orgShort(item))}</span><span class="when">${relative(n.date)}</span></button>`;
-  };
+  const all = items().map((i) => ({ item: i, n: nextAction(i) })).filter(({ n }) => n)
+    .sort((a, b) => isInterview(b) - isInterview(a) || a.n.date.localeCompare(b.n.date));
+  const stop = ({ item, n }) => `
+    <button class="stop ${daysBetween(todayISO(), n.date) < 0 ? "is-late" : ""}" type="button" data-open="${item.id}">
+      <span class="stop-when">${esc(shortDate(n.date))}</span>
+      <span class="stop-what">${esc(n.label)}</span>
+      <span class="stop-who">${esc(orgShort(item))}, ${relative(n.date)}</span>
+    </button>`;
   const el = $("#agenda");
-  if (due.length) {
-    el.innerHTML = `<span class="agenda-label">Cette semaine</span>${due.map(chip).join("")}`;
-  } else if (all.length) {
-    el.innerHTML = `<span class="agenda-label">Cette semaine</span><span class="agenda-empty">Rien d’urgent. À venir :</span>${all.slice(0, 3).map(chip).join("")}`;
-  } else {
-    el.innerHTML = `<span class="agenda-label">Cette semaine</span><span class="agenda-empty">Aucune échéance. Passe une carte dans « À faire » pour commencer.</span>`;
+  const head = `<h2 class="today-title" id="today-title">Aujourd’hui</h2>`;
+  if (!all.length) {
+    el.innerHTML = `${head}<p class="today-empty">Rien de prévu. Donne une date à une fiche, dans « Prochaine action », pour la voir ici.</p>`;
+    return;
   }
+  const rest = all.length - ROUTE_STOPS;
+  el.innerHTML = `${head}
+    <ol class="route">${all.slice(0, ROUTE_STOPS).map((s) => `<li>${stop(s)}</li>`).join("")}</ol>
+    ${rest > 0 ? `<button class="btn ghost today-more" type="button" data-today-more aria-expanded="${state.todayOpen}">${state.todayOpen ? "Replier" : `Voir les ${rest} autres`}</button>` : ""}
+    ${rest > 0 && state.todayOpen ? `<ol class="today-all">${all.slice(ROUTE_STOPS).map((s) => `<li>${stop(s)}</li>`).join("")}</ol>` : ""}`;
 }
 
 /* ---------- drag and drop ---------- */
@@ -513,12 +536,12 @@ async function moveTo(id, status, { reason: knownReason } = {}) {
     historyText = item.kind === "offre" ? "Candidature envoyée" : "Premier message envoyé";
     if (!before.nextAction?.date || before.nextAction.date <= today) {
       patch.nextAction = { date: addDays(today, FOLLOW_UP_DAYS), label: "Relancer" };
-      note = ` · relance ${relative(patch.nextAction.date)}`;
+      note = `, relance ${relative(patch.nextAction.date)}`;
     }
   } else if (status === "relance") {
     historyText = "Relance envoyée";
     patch.nextAction = { date: addDays(today, FOLLOW_UP_DAYS), label: "Clore si toujours sans réponse" };
-    note = ` · à clore ${relative(patch.nextAction.date)} sans réponse`;
+    note = `, à clore ${relative(patch.nextAction.date)} sans réponse`;
   } else if (status === "discussion") {
     historyText = "Réponse reçue";
   }
@@ -572,30 +595,41 @@ function closePanel() {
   if (id) document.querySelector(`.card[data-id="${id}"] .card-open`)?.focus();
 }
 
+/** Which sections a step brings forward; the rest waits in « Tout le dossier ». */
+const PANEL_FRONT = {
+  nouveau: ["fiche", "questions", "next", "notes"],
+  a_faire: ["prep", "draft", "questions", "next", "notes"],
+  envoye: ["next", "questions", "history", "notes"],
+  relance: ["next", "questions", "history", "notes"],
+  discussion: ["prep", "journal", "next", "notes", "history"],
+  clos: ["notes", "history", "journal"],
+};
+
 function renderPanel() {
   const item = itemById(state.openId);
   if (!item) return closePanel();
   const e = entry(item.id);
-  const facts = [];
-  const fact = (k, v) => v && facts.push(`<dt>${k}</dt><dd>${v}</dd>`);
+  const facts = [], more = [];
+  const fact = (k, v, list = facts) => v && list.push(`<dt>${k}</dt><dd>${v}</dd>`);
   const fiche = item.kind === "offre" ? ficheOf(item.id) : null;
   if (item.kind === "offre") {
-    ficheFacts(item).forEach(([k, v]) => fact(k, esc(v)));
-    fact("Note", item.score != null ? `${pipsHTML(item.score)} <span class="linked-sub">${item.score} sur 5</span>` : "");
-    fact("Affinité", affinityFact(item));
-    fact("Reste après loyer", restHTML(item));
-    fact("Ancienneté", ageFactHTML(item));
-    if (item.ethics) fact("Éthique", `${item.ethics.mark} ${esc(item.ethics.text)}`);
-    fact("À mettre en avant", esc(item.project));
+    const key = ["Lieu", "Début", "Durée", "Rémunération", "Date limite"];
+    ficheFacts(item).forEach(([k, v]) => fact(k, esc(v), key.includes(k) ? facts : more));
+    fact("Note", item.score != null ? `${item.score} sur 5` : "");
+    fact("Affinité", affinityFact(item), more);
+    fact("Reste après loyer", restHTML(item), more);
+    fact("Ancienneté", ageFactHTML(item), more);
+    if (item.ethics) fact("Éthique", ethicsHTML(item.ethics), more);
+    fact("À mettre en avant", esc(item.project), item.status === "a_faire" ? facts : more);
   } else {
     fact("Lieu", esc(item.place));
-    fact("Priorité", item.priority != null ? `P${item.priority}${item.priority === 1 ? " · à contacter en premier" : ""}` : "");
+    fact("Priorité", item.priority != null ? `P${item.priority}${item.priority === 1 ? ", à contacter en premier" : ""}` : "");
     fact("Article", esc(item.paper));
     if (item.contactDate) fact("Contacté le", esc(dayLabel(item.contactDate)));
   }
-  fact("Remarques", esc(humanDates(item.remarks)));
+  fact("Remarques", esc(humanDates(item.remarks)), item.kind === "offre" ? more : facts);
 
-  const statusOptions = COLUMNS.map((c, i) => `<option value="${c.id}" ${c.id === item.status ? "selected" : ""}>${i + 1}. ${c.title}</option>`).join("");
+  const statusOptions = COLUMNS.map((c) => `<option value="${c.id}" ${c.id === item.status ? "selected" : ""}>${c.hall}. ${c.title}</option>`).join("");
 
   const history = (e.history || []).map((h, i) => ({ h, i })).sort((a, b) => String(a.h.date || "").localeCompare(String(b.h.date || "")) || a.i - b.i).map(({ h, i }) => `
     <li><span class="date">${esc(shortDate(h.date))}</span><span class="grow">${esc(h.text)}</span>
@@ -611,27 +645,94 @@ function renderPanel() {
   const linked = linkedIds(item).map(itemById);
   const linkedHTML = linked.map((o) => `
     <li><button class="linked-btn grow" data-open="${o.id}">
-      <span class="linked-name">${esc(typo(o.title))}</span><br><span class="linked-sub">${kindLabel(o)} · ${esc(orgShort(o))} · ${COLUMN_BY_ID[o.status].title}</span>
+      <span class="linked-name">${esc(typo(o.title))}</span><br><span class="linked-sub">${esc(orgShort(o))}, ${COLUMN_BY_ID[o.status].title.toLowerCase()}${o.kind === "contact" ? " (contact)" : ""}</span>
     </button>${manual.has(o.id) ? `<button class="btn ghost small remove" data-link-remove="${o.id}" aria-label="Retirer le lien avec ${esc(o.title)}" title="Retirer le lien">${icons.close}</button>` : ""}</li>`).join("");
   const linkOptions = items().filter((o) => o.id !== item.id && !linked.includes(o))
     .map((o) => [orgShort(o), o]).sort((a, b) => collator.compare(a[0], b[0])).map(([, o]) => o)
-    .map((o) => `<option value="${o.id}">${esc(orgShort(o))} · ${esc(o.title)}</option>`).join("");
+    .map((o) => `<option value="${o.id}">${esc(orgShort(o))} : ${esc(o.title)}</option>`).join("");
 
   const nHist = (e.history || []).length, nPieces = (e.pieces || []).length;
+  const col = COLUMN_BY_ID[item.status];
+  const code = state.codes[item.id];
+
+  const sections = {
+    fiche: fiche ? `<div class="fiche">${ficheSections(item)}</div>` : "",
+    prep: prepSectionsHTML(item),
+    questions: questionsSectionHTML(item),
+    journal: journalSectionHTML(item),
+    next: `
+      <section class="panel-section">
+        <h3>Prochaine action <span class="aside" id="next-state"></span></h3>
+        <form class="next-form" id="next-form">
+          <label class="visually-hidden" for="next-date">Date</label>
+          <input type="date" id="next-date" value="${esc(e.nextAction?.date || "")}">
+          <label class="visually-hidden" for="next-label">Action</label>
+          <input type="text" id="next-label" placeholder="Relancer, préparer l’entretien…" value="${esc(e.nextAction?.label || "")}">
+          <button class="btn small" type="button" id="next-done" ${e.nextAction ? "" : "disabled"}>${icons.check} Fait</button>
+        </form>
+      </section>`,
+    draft: `
+      <section class="panel-section">
+        <h3>Brouillon <span class="aside" id="draft-state"></span></h3>
+        <div id="draft-slot"><p class="empty">Chargement du brouillon…</p></div>
+      </section>`,
+    notes: `
+      <section class="panel-section">
+        <h3>Notes <span class="aside" id="notes-state"></span></h3>
+        <label class="visually-hidden" for="notes">Notes</label>
+        <textarea class="notes" id="notes" placeholder="Ce que tu as appris, à qui tu as parlé…">${esc(e.notes || "")}</textarea>
+      </section>`,
+    history: `
+      <section class="panel-section">
+        <h3>Historique <span class="count">${nHist || ""}</span></h3>
+        ${history ? `<ul class="list">${history}</ul>` : `<p class="empty">Aucun échange noté. Ajoute une réponse reçue ou un appel prévu.</p>`}
+        <form class="row add-row" id="history-form">
+          <label class="visually-hidden" for="history-text">Nouvelle entrée</label>
+          <input type="text" id="history-text" placeholder="Réponse reçue, appel prévu…">
+          <button class="btn small" type="submit">Ajouter</button>
+        </form>
+      </section>`,
+    pieces: `
+      <section class="panel-section">
+        <h3>Pièces envoyées <span class="count">${nPieces || ""}</span></h3>
+        ${pieces ? `<ul class="list">${pieces}</ul>` : `<p class="empty">Aucune pièce jointe à cette fiche.</p>`}
+        ${pieceOptions ? `<form class="row add-row" id="piece-form">
+          <label class="visually-hidden" for="piece-select">Ajouter une pièce</label>
+          <select id="piece-select"><option value="">Choisir un fichier…</option>${pieceOptions}</select>
+          <button class="btn small" type="submit">Ajouter</button>
+        </form>` : ""}
+      </section>`,
+    linked: `
+      <section class="panel-section">
+        <h3>Fiches liées <span class="count">${linked.length || ""}</span></h3>
+        ${linkedHTML ? `<ul class="list">${linkedHTML}</ul>` : `<p class="empty">Aucune autre fiche de cette structure.</p>`}
+        <form class="row add-row" id="link-form">
+          <label class="visually-hidden" for="link-select">Lier une fiche</label>
+          <select id="link-select"><option value="">Lier une autre fiche…</option>${linkOptions}</select>
+          <button class="btn small" type="submit">Lier</button>
+        </form>
+      </section>`,
+    ad: adSectionHTML(item),
+    hook: item.kind === "contact" && item.hook ? `<section class="panel-section"><h3>Accroche</h3><p class="hook">${esc(item.hook)}</p></section>` : "",
+    details: more.length ? `<section class="panel-section"><h3>Détails</h3><dl class="facts">${more.join("")}</dl></section>` : "",
+  };
+  const order = ["hook", "fiche", "prep", "draft", "questions", "journal", "next", "notes", "history", "details", "pieces", "linked", "ad"];
+  const front = item.kind === "contact" ? ["hook", "next", "draft", "notes", "history"] : PANEL_FRONT[item.status] || PANEL_FRONT.nouveau;
+  const rest = order.filter((k) => !front.includes(k) && sections[k]);
 
   $("#panel-inner").innerHTML = `
     <div class="panel-top">
       <div>
+        <span class="panel-code ${isLoved(item) ? "loved" : ""}"><span class="hall" aria-hidden="true">${col.hall}</span>${code ? `<span class="code" aria-hidden="true">${code}</span>` : ""}<span class="visually-hidden">${col.title}${isLoved(item) ? ", coup de cœur" : ""}</span></span>
         <h2 class="panel-title" id="panel-title">${esc(typo(item.title))}</h2>
-        <p class="panel-sub">${kindHTML(item)}${SEP}${esc(item.org)}</p>
+        <p class="panel-sub">${esc(item.org)}${kindHTML(item) ? SEP + kindHTML(item) : ""}</p>
       </div>
       <button class="icon-btn panel-close" type="button" aria-label="Fermer la fiche (Échap)" title="Fermer (Échap)">${icons.close}</button>
     </div>
 
     ${onlineBannerHTML(item, { withClose: true })}
     ${fiche?.en_bref ? `<p class="fiche-lead">${esc(fiche.en_bref)}</p>` : ""}
-    <dl class="facts">${facts.join("")}</dl>
-    ${fiche ? `<div class="fiche">${ficheSections(item)}</div>` : ""}
+    ${facts.length ? `<dl class="facts">${facts.join("")}</dl>` : ""}
 
     <div class="panel-actions">
       <label class="visually-hidden" for="status-select">Étape</label>
@@ -641,65 +742,12 @@ function renderPanel() {
     </div>
 
     ${duplicatesHTML(item)}
-    ${questionsSectionHTML(item)}
-    ${prepSectionsHTML(item)}
+    ${front.map((k) => sections[k]).join("")}
 
-    ${item.kind === "contact" && item.hook ? `<section class="panel-section"><h3>Accroche</h3><p class="hook">${esc(item.hook)}</p></section>` : ""}
-
-    <section class="panel-section">
-      <h3>Prochaine action <span class="aside" id="next-state"></span></h3>
-      <form class="next-form" id="next-form">
-        <label class="visually-hidden" for="next-date">Date</label>
-        <input type="date" id="next-date" value="${esc(e.nextAction?.date || "")}">
-        <label class="visually-hidden" for="next-label">Action</label>
-        <input type="text" id="next-label" placeholder="Relancer, préparer l’entretien…" value="${esc(e.nextAction?.label || "")}">
-        <button class="btn small" type="button" id="next-done" ${e.nextAction ? "" : "disabled"}>${icons.check} Fait</button>
-      </form>
-    </section>
-
-    <section class="panel-section">
-      <h3>Brouillon <span class="aside" id="draft-state"></span></h3>
-      <div id="draft-slot"><p class="empty">Chargement…</p></div>
-    </section>
-
-    <section class="panel-section">
-      <h3>Notes <span class="aside" id="notes-state"></span></h3>
-      <label class="visually-hidden" for="notes">Notes</label>
-      <textarea class="notes" id="notes" placeholder="Ce que tu as appris, à qui tu as parlé…">${esc(e.notes || "")}</textarea>
-    </section>
-
-    ${journalSectionHTML(item)}
-    ${adSectionHTML(item)}
-
-    <details class="panel-section" ${nHist ? "open" : ""}>
-      <summary>Historique <span class="count">${nHist || ""}</span></summary>
-      ${history ? `<ul class="list">${history}</ul>` : `<p class="empty">Aucun échange enregistré.</p>`}
-      <form class="row add-row" id="history-form">
-        <label class="visually-hidden" for="history-text">Nouvelle entrée</label>
-        <input type="text" id="history-text" placeholder="Réponse reçue, appel prévu…">
-        <button class="btn small" type="submit">Ajouter</button>
-      </form>
-    </details>
-
-    <details class="panel-section" ${nPieces ? "open" : ""}>
-      <summary>Pièces envoyées <span class="count">${nPieces || ""}</span></summary>
-      ${pieces ? `<ul class="list">${pieces}</ul>` : `<p class="empty">Aucune pièce associée.</p>`}
-      ${pieceOptions ? `<form class="row add-row" id="piece-form">
-        <label class="visually-hidden" for="piece-select">Ajouter une pièce</label>
-        <select id="piece-select"><option value="">Choisir un fichier…</option>${pieceOptions}</select>
-        <button class="btn small" type="submit">Ajouter</button>
-      </form>` : ""}
-    </details>
-
-    <details class="panel-section" ${linked.length ? "open" : ""}>
-      <summary>Fiches liées <span class="count">${linked.length || ""}</span></summary>
-      ${linkedHTML ? `<ul class="list">${linkedHTML}</ul>` : `<p class="empty">Aucune autre fiche de cette structure.</p>`}
-      <form class="row add-row" id="link-form">
-        <label class="visually-hidden" for="link-select">Lier une fiche</label>
-        <select id="link-select"><option value="">Lier une autre fiche…</option>${linkOptions}</select>
-        <button class="btn small" type="submit">Lier</button>
-      </form>
-    </details>`;
+    ${rest.length ? `<details class="panel-section dossier">
+      <summary>Tout le dossier</summary>
+      ${rest.map((k) => sections[k]).join("")}
+    </details>` : ""}`;
 
   bindPanel(item);
   loadDraft(item);
@@ -913,6 +961,16 @@ function markdown(src) {
 
 /* ---------- digests ---------- */
 function digestDate(name) { return name.match(/(\d{4}-\d{2}-\d{2})/)?.[1] || null; }
+/** Older digests carry marks and ISO dates in their titles: said in words here. */
+const DIGEST_MARKS = { "✅": "rien à signaler", "⚠️": "à vérifier", "⚠": "à vérifier", "⛔": "problème", "🧭": "à découvrir" };
+function plainDigest(text) {
+  return text
+    .replace(/✅|⚠️|⚠|⛔|🧭/g, (m) => DIGEST_MARKS[m])
+    .replace(/\p{Extended_Pictographic}\uFE0F?\s?/gu, "")
+    .replace(/^(#{1,3} .*?)(\d{4}-\d{2}-\d{2})/gm, (m, head, iso) => head + dayLabel(iso))
+    .replace(/(?<![\w/.-])(\d{4}-\d{2}-\d{2})(?![\w/-]|\.\w)/g, (m, iso) => (iso.slice(0, 4) === todayISO().slice(0, 4) ? shortDate(iso) : dayLabel(iso)))
+    .replace(/^(#{1,3} )Vérification express/gm, "$1Veille rapide");
+}
 function renderDigestList() {
   const list = $("#digest-list");
   const names = state.data.digests;
@@ -939,14 +997,16 @@ async function showDigest(name) {
     const res = await fetch(`/api/digest/${encodeURIComponent(name)}`);
     if (!res.ok) throw new Error();
     const text = await res.text();
-    if (state.digest === name) body.innerHTML = markdown(text);       // another digest, or the companies, may have been opened since
+    if (state.digest === name) body.innerHTML = markdown(plainDigest(text));       // another digest, or the companies, may have been opened since
   } catch {
     if (state.digest === name) body.innerHTML = "<p>Impossible de lire ce résumé. Vérifie que Filon tourne toujours.</p>";
   }
 }
 
 /* ---------- stats ---------- */
+/** Rows at zero are left out: a chart only draws what exists. */
 function bars(rows) {
+  rows = rows.filter((r) => r.value);
   const max = Math.max(1, ...rows.map((r) => r.value));
   return rows.map((r) => `
     <div class="bar-row">
@@ -955,37 +1015,44 @@ function bars(rows) {
       <span class="bar-value">${r.value}</span>
     </div>`).join("");
 }
+/** A chart, or one sentence when everything in it is zero. */
+function chartHTML(title, rows, empty) {
+  const body = rows.some((r) => r.value) ? bars(rows) : `<p class="empty">${empty}</p>`;
+  return `<section class="chart"><h2>${title}</h2>${body}</section>`;
+}
 function renderStats() {
   const all = items();
   const reasonOf = (i) => entry(i.id).closeReason;
   const sent = all.filter((i) => ["envoye", "relance", "discussion"].includes(i.status) || (i.status === "clos" && ["refus", "sans suite", "acceptée"].includes(reasonOf(i))));
   const answered = sent.filter((i) => i.status === "discussion" || (i.status === "clos" && ["refus", "acceptée"].includes(reasonOf(i))));
-  const waiting = all.filter((i) => ["envoye", "relance"].includes(i.status)).length;
   const due = all.filter((i) => { const n = nextAction(i); return n && daysBetween(todayISO(), n.date) <= 0; });
   const offers = all.filter((i) => i.kind === "offre");
   const contacts = all.filter((i) => i.kind === "contact");
-  const rate = sent.length >= 3 ? `${Math.round((answered.length / sent.length) * 100)} %` : "—";
-  const rateSub = sent.length >= 3
-    ? `${plural(answered.length, "réponse", "réponses")} sur ${plural(sent.length, "envoi", "envois")}`
-    : `calculé à partir de 3 envois (${plural(waiting, "en attente", "en attente")})`;
+  const todo = all.filter((i) => i.status === "a_faire").length;
+
+  // the summary, written: four figures in a sentence say more than four figures in boxes
+  const split = !contacts.length ? (offers.length > 1 ? ", toutes des offres" : "") : !offers.length ? (contacts.length > 1 ? ", tous des contacts" : "")
+    : ` : ${plural(offers.length, "offre", "offres")} et ${plural(contacts.length, "contact", "contacts")}`;
+  const lead = [`Tu suis <strong>${plural(all.length, "fiche", "fiches")}</strong>${split}.`];
+  lead.push(sent.length
+    ? `<strong>${plural(sent.length, "envoi est parti", "envois sont partis")}</strong>${todo ? `, ${todo} ${todo > 1 ? "restent" : "reste"} à faire` : ""}.`
+    : `Rien n’est encore parti${todo ? ` : ${plural(todo, "fiche attend", "fiches attendent")} dans « À faire »` : ""}.`);
+  if (sent.length >= 3) lead.push(`Tu as eu ${plural(answered.length, "réponse", "réponses")}, soit <strong>${Math.round((answered.length / sent.length) * 100)} %</strong> des envois.`);
+  else if (sent.length) lead.push("Le taux de réponse s’affichera à partir de trois envois.");
+  lead.push(due.length ? `<strong class="is-late">${plural(due.length, "action est due", "actions sont dues")}</strong> aujourd’hui ou en retard.` : "Rien n’est en retard.");
 
   $("#stats").innerHTML = `
-    <div class="ledger">
-      <div><div class="ledger-value">${all.length}</div><div class="ledger-label">Fiches suivies</div><div class="ledger-sub">${plural(offers.length, "offre", "offres")} · ${plural(contacts.length, "contact", "contacts")}</div></div>
-      <div><div class="ledger-value">${sent.length}</div><div class="ledger-label">Envois</div><div class="ledger-sub">${all.filter((i) => i.status === "a_faire").length} encore à faire</div></div>
-      <div><div class="ledger-value">${rate}</div><div class="ledger-label">Taux de réponse</div><div class="ledger-sub">${rateSub}</div></div>
-      <div><div class="ledger-value">${due.length}</div><div class="ledger-label">Actions dues aujourd’hui</div><div class="ledger-sub">relances et dates limites</div></div>
-    </div>
+    <p class="stats-lead">${lead.join(" ")}</p>
     <div class="charts">
-      <section class="chart"><h2>Où en sont les fiches</h2>${bars(COLUMNS.map((c) => ({ label: c.title, value: all.filter((i) => i.status === c.id).length })))}</section>
-      <section class="chart"><h2>Offres par note</h2>${bars([5, 4, 3, 2, 1].map((n) => ({ label: `${n} sur 5`, value: offers.filter((o) => o.score === n).length })))}</section>
+      ${chartHTML("Où en sont les fiches", COLUMNS.map((c) => ({ label: `${c.hall}. ${c.title}`, value: all.filter((i) => i.status === c.id).length })), "Aucune fiche pour l’instant.")}
+      ${chartHTML("Offres par note", [5, 4, 3, 2, 1].map((n) => ({ label: `${n} sur 5`, value: offers.filter((o) => o.score === n).length })), "Aucune offre notée par la veille pour l’instant.")}
       ${questionsChartHTML(offers)}
-      ${contacts.length ? `<section class="chart"><h2>Contacts</h2>${bars([
+      ${contacts.length ? chartHTML("Contacts", [
         { label: "Privé", value: contacts.filter((c) => c.type === "privé").length },
         { label: "Académique", value: contacts.filter((c) => c.type === "académique").length },
         { label: "Priorité 1", value: contacts.filter((c) => c.priority === 1).length },
         { label: "Déjà contactés", value: contacts.filter((c) => !["nouveau", "a_faire"].includes(c.status)).length },
-      ])}</section>` : ""}
+      ], "") : ""}
     </div>
     ${bilanHTML(sent, answered)}
     ${besoinsHTML()}
@@ -1015,13 +1082,17 @@ function answerDelay(item) {
   const ans = sent && h.find((x) => ANSWER_TEXT.test(x.text) && x.date >= sent.date);
   return ans ? daysBetween(sent.date, ans.date) : null;
 }
+const BILAN_MIN = 6;
 function bilanHTML(sent, answered) {
-  if (sent.length < 2) return "";
+  if (sent.length < BILAN_MIN) {
+    return sent.length ? `<section class="needs bilan"><h2>Ce qui obtient des réponses</h2>
+      <p class="hint">À partir de ${BILAN_MIN} envois, Filon compare ici les réponses selon la note de la veille, l’affinité du tri, le type de structure et le site. Tu en es à ${sent.length}.</p></section>` : "";
+  }
   const got = new Set(answered.map((i) => i.id));
   const interview = (i) => i.status === "discussion" || (entry(i.id).journal || []).length > 0 || entry(i.id).closeReason === "acceptée";
   const tagsOf = (i) => state.data.tags?.[i.id] || {};
   const site = (i) => (i.kind === "contact" ? "contact direct" : (hostOf(i.url).replace(/^(www|jobs|careers|apply|boards|job-boards)\./, "") || "sans lien"));
-  const band = (i) => { const a = affinityOf(i.id); return !a?.known ? "pas assez de swipes" : a.percent >= 60 ? "60 % et plus" : a.percent >= 45 ? "45 à 59 %" : "moins de 45 %"; };
+  const band = (i) => { const a = affinityOf(i.id); return !a?.known ? "affinité inconnue" : a.percent >= 60 ? "60 % et plus" : a.percent >= 45 ? "45 à 59 %" : "moins de 45 %"; };
   const groups = [
     ["Note de la veille", (i) => (i.kind !== "offre" ? null : i.score == null ? "sans note" : i.score >= 5 ? "5 sur 5" : i.score === 4 ? "4 sur 5" : "3 et moins")],
     ["Affinité du tri", (i) => (i.kind === "offre" ? band(i) : null)],
@@ -1037,7 +1108,7 @@ function bilanHTML(sent, answered) {
       r.n += 1; r.rep += got.has(i.id) ? 1 : 0; r.ent += interview(i) ? 1 : 0;
       rows.set(k, r);
     });
-    const list = [...rows.values()].sort((a, b) => b.n - a.n).slice(0, 6);
+    const list = [...rows.values()].filter((r) => r.n >= 2).sort((a, b) => b.n - a.n).slice(0, 6);
     if (list.length < 2) return "";
     return `<section class="chart"><h3>${title}</h3><table class="bilan-table">
       <thead><tr><th scope="col"><span class="visually-hidden">Groupe</span></th><th scope="col">Envois</th><th scope="col">Réponses</th><th scope="col">Entretiens</th></tr></thead>
@@ -1120,6 +1191,7 @@ function showView(view, { push = true } = {}) {
   if (view === "entretiens") renderEntretiens();
   if (view === "stats") renderStats();
   if (view === "profil" && !profilDirty) loadProfil();
+  if (view === "profil") renderProfilNeeds();
   if (view === "setup") renderSetup();
   if (push && location.hash.slice(1) !== view) history.pushState(null, "", `#${view}`);
 }
@@ -1175,7 +1247,7 @@ const refreshItems = refresh;
 function renderBrand() {
   const r = state.data.reglages || {};
   const kind = { stage: "stage", alternance: "alternance", emploi: "premier emploi" }[r.recherche] || "candidatures";
-  $(".brand-sub").textContent = state.data.periode ? `${kind} · ${state.data.periode}` : "candidatures";
+  $(".brand-sub").textContent = state.data.periode ? `${kind} de ${state.data.periode}` : "candidatures";
 }
 
 /** ?fiche=o-12 (from a desktop notification): open that card. Also callable from Filon's window. */
@@ -1222,6 +1294,12 @@ async function boot() {
   $("#search").addEventListener("input", debounce((e) => { state.query = e.target.value.trim(); renderBoard(); }, 120));
   $("#show-closed").addEventListener("change", (e) => { state.showClosed = e.target.checked; renderBoard(); });
   $("#pay-filter").addEventListener("change", (e) => { state.pay = e.target.value; renderBoard(); });
+  $("#filters-reset").addEventListener("click", () => {
+    state.kind = "all"; state.pay = "all"; state.showClosed = false;
+    document.querySelectorAll("[data-kind]").forEach((x) => x.setAttribute("aria-checked", x.dataset.kind === "all"));
+    $("#pay-filter").value = "all"; $("#show-closed").checked = false;
+    setSort("auto");
+  });
 
   $("#board").addEventListener("click", (e) => {
     if (e.target.closest("[data-show-closed]")) { $("#show-closed").checked = true; state.showClosed = true; renderBoard(); return; }
@@ -1247,9 +1325,14 @@ async function boot() {
   sortSelect.addEventListener("change", () => setSort(sortSelect.value));
   document.querySelectorAll("[data-layout]").forEach((x) => x.setAttribute("aria-checked", x.dataset.layout === state.layout));
   $("#agenda").addEventListener("click", (e) => {
+    if (e.target.closest("[data-today-more]")) { state.todayOpen = !state.todayOpen; renderAgenda(); $("#agenda [data-today-more]")?.focus(); return; }
     const b = e.target.closest("[data-open]");
     if (b) openPanel(b.dataset.open);
   });
+  // the filters menu closes like any menu: a click elsewhere, or Escape
+  const filters = $("#filters");
+  document.addEventListener("click", (e) => { if (filters.open && !filters.contains(e.target)) filters.open = false; });
+  filters.addEventListener("keydown", (e) => { if (e.key === "Escape" && filters.open) { e.stopPropagation(); filters.open = false; filters.querySelector("summary").focus(); } });
   $("#digest-list").addEventListener("click", (e) => {
     const b = e.target.closest("[data-digest]");
     if (b) { showDigest(b.dataset.digest); $("#digest-body").focus(); }
@@ -1274,8 +1357,7 @@ async function boot() {
   const configured = !!state.data.reglages?.configure_le;
   showView(!configured ? "setup" : VIEWS.includes(initial) ? initial : "board", { push: false });
   const fiche = new URLSearchParams(location.search).get("fiche");
-  const capture = location.hash.startsWith("#capture=");
-  setupTri({ autoOpen: !fiche && !capture && state.view === "board" });
+  setupTri();
   setupPrep();
   setupSetup();
   setupOutils();

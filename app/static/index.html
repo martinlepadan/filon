@@ -4,7 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Filon</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%236B3FA0'/%3E%3Ctext x='16' y='23' font-family='Georgia,serif' font-size='20' font-style='italic' fill='%23FBF8F1' text-anchor='middle'%3EF%3C/text%3E%3C/svg%3E">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23e3e1da'/%3E%3Crect y='26' width='32' height='6' fill='%23c8322d'/%3E%3Cpath d='M9 4h14v5h-8v4h7v5h-7v8H9z' fill='%23141414'/%3E%3C/svg%3E">
+  <link rel="preload" href="/fonts/archivo-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/style.css">
   <script>
     (function () {
@@ -19,7 +20,7 @@
   <header class="masthead">
     <div class="brand">
       <span class="brand-mark">Filon</span>
-      <span class="brand-sub">candidatures</span>
+      <span class="brand-sub">stages et contacts</span>
     </div>
     <nav class="tabs" aria-label="Vues">
       <button class="tab" data-view="board" aria-current="page">Candidatures</button>
@@ -38,47 +39,48 @@
       <h1 class="visually-hidden" id="board-title">Candidatures</h1>
 
       <div class="veille-banner" id="veille-banner" role="note" hidden></div>
-      <div class="agenda" id="agenda" aria-live="polite"></div>
+      <section class="today" id="agenda" aria-labelledby="today-title" aria-live="polite"></section>
 
       <div class="toolbar">
-        <div class="segmented" role="radiogroup" aria-label="Type de fiche">
-          <button role="radio" aria-checked="true" data-kind="all">Tout</button>
-          <button role="radio" aria-checked="false" data-kind="offre">Offres</button>
-          <button role="radio" aria-checked="false" data-kind="contact">Contacts</button>
-        </div>
+        <label class="search">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+          <span class="visually-hidden">Chercher une structure, un intitulé, un lieu</span>
+          <input id="search" type="search" placeholder="Chercher : structure, intitulé, lieu" autocomplete="off" title="Raccourci : /">
+        </label>
         <div class="segmented" role="radiogroup" aria-label="Affichage">
           <button role="radio" aria-checked="true" data-layout="kanban">Colonnes</button>
           <button role="radio" aria-checked="false" data-layout="table">Tableau</button>
           <button role="radio" aria-checked="false" data-layout="orgs">Entreprises</button>
         </div>
-        <label class="sort">
-          <span>Rémunération</span>
-          <select id="pay-filter">
-            <option value="all">toutes</option>
-            <option value="ok">connue et suffisante</option>
-            <option value="inconnue">inconnue</option>
-          </select>
-        </label>
-        <label class="sort">
-          <span>Trier</span>
-          <select id="sort-select"></select>
-        </label>
-        <label class="search">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
-          <span class="visually-hidden">Rechercher une structure, un nom, un lieu</span>
-          <input id="search" type="search" placeholder="Structure, nom, lieu…" autocomplete="off">
-        </label>
-        <label class="check">
-          <input type="checkbox" id="show-closed">
-          <span>Fiches closes</span>
-        </label>
-        <button class="btn small" type="button" data-add-offer>Ajouter une offre</button>
-        <p class="shortcuts" aria-label="Raccourcis clavier">
-          <span><kbd>Ctrl</kbd><kbd>K</kbd> aller à…</span>
-          <span><kbd>/</kbd> chercher</span>
-          <span><kbd>j</kbd><kbd>k</kbd> fiche suivante</span>
-          <span><kbd>1</kbd>–<kbd>6</kbd> changer d’étape</span>
-        </p>
+        <details class="filters" id="filters">
+          <summary class="btn">Filtres <span class="filters-count" id="filters-count"></span></summary>
+          <div class="filters-pop">
+            <div class="segmented" role="radiogroup" aria-label="Type de fiche">
+              <button role="radio" aria-checked="true" data-kind="all">Tout</button>
+              <button role="radio" aria-checked="false" data-kind="offre">Offres</button>
+              <button role="radio" aria-checked="false" data-kind="contact">Contacts</button>
+            </div>
+            <label class="sort">
+              <span>Paie</span>
+              <select id="pay-filter">
+                <option value="all">toutes les offres</option>
+                <option value="ok">connue et suffisante</option>
+                <option value="inconnue">pas indiquée</option>
+              </select>
+            </label>
+            <label class="sort">
+              <span>Ordre des fiches</span>
+              <select id="sort-select"></select>
+            </label>
+            <label class="check">
+              <input type="checkbox" id="show-closed">
+              <span>Montrer les fiches closes</span>
+            </label>
+            <button class="btn small" type="button" id="filters-reset" hidden>Tout réafficher</button>
+            <p class="hint">Raccourcis : <kbd>Ctrl</kbd> <kbd>K</kbd> pour aller à une fiche, <kbd>/</kbd> pour chercher, <kbd>j</kbd> et <kbd>k</kbd> pour passer d’une fiche à l’autre, <kbd>1</kbd> à <kbd>6</kbd> pour changer d’étape.</p>
+          </div>
+        </details>
+        <button class="btn primary add-offer" type="button" data-add-offer>Ajouter une offre</button>
       </div>
 
       <div class="board" id="board"></div>
@@ -90,7 +92,7 @@
     <section class="view" id="view-digests" hidden aria-labelledby="digests-title">
       <div class="split">
         <div class="split-aside">
-          <h1 class="section-title" id="digests-title">Résumés de veille</h1>
+          <h1 class="section-title" id="digests-title">Veille</h1>
           <p class="hint" id="veille-hint"></p>
           <div class="online-status" id="online-status" aria-live="polite"></div>
           <div class="watch-status" id="watch-status" aria-live="polite"></div>
@@ -164,14 +166,15 @@
       </div>
       <div class="profil-grid">
         <label class="field">
-          <span class="field-label">Markdown</span>
+          <span class="field-label">Ton profil</span>
           <textarea id="profil-text" spellcheck="false"></textarea>
         </label>
         <div class="field">
-          <span class="field-label">Aperçu</span>
+          <span class="field-label">Ce que lit la veille</span>
           <div class="prose prose-preview" id="profil-preview"></div>
         </div>
       </div>
+      <div id="profil-needs"></div>
     </section>
 
     <!-- ===== Setup (first launch) ===== -->
@@ -209,19 +212,19 @@
         <h2 class="tri-title" id="tri-title">Le tri</h2>
         <p class="tri-sub" id="tri-sub" aria-live="polite"></p>
       </div>
-      <button class="btn ghost" id="tri-close" type="button">Plus tard <kbd>Échap</kbd></button>
+      <button class="btn" id="tri-close" type="button">Plus tard <kbd>Échap</kbd></button>
     </header>
     <div class="tri-stage">
       <div class="tri-deck" id="tri-deck"></div>
     </div>
     <div class="tri-reasons" id="tri-reasons" aria-live="polite"></div>
     <div class="tri-actions" id="tri-actions">
-      <button class="tri-btn tri-undo" type="button" data-act="undo" aria-label="Annuler le dernier choix (Retour arrière)" title="Annuler (⌫)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button>
-      <button class="tri-btn tri-no" type="button" data-act="non" aria-label="Non (flèche gauche)" title="Non (←)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
-      <button class="tri-btn tri-love" type="button" data-act="coeur" aria-label="Coup de cœur (flèche haut)" title="Coup de cœur (↑)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.7 5.6 6.1.8-4.5 4.2 1.1 6.1L12 16.8l-5.4 2.9 1.1-6.1-4.5-4.2 6.1-.8z"/></svg></button>
-      <button class="tri-btn tri-yes" type="button" data-act="oui" aria-label="Oui (flèche droite)" title="Oui (→)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20s-7.5-4.6-7.5-10A4.5 4.5 0 0 1 12 7.2 4.5 4.5 0 0 1 19.5 10c0 5.4-7.5 10-7.5 10z"/></svg></button>
+      <button class="tri-btn tri-undo" type="button" data-act="undo" aria-keyshortcuts="Backspace">Revenir <kbd aria-hidden="true">⌫</kbd></button>
+      <button class="tri-btn tri-no" type="button" data-act="non" aria-keyshortcuts="ArrowLeft"><kbd aria-hidden="true">←</kbd> Écarter</button>
+      <button class="tri-btn tri-love" type="button" data-act="coeur" aria-keyshortcuts="ArrowUp">Coup de cœur <kbd aria-hidden="true">↑</kbd></button>
+      <button class="tri-btn tri-yes" type="button" data-act="oui" aria-keyshortcuts="ArrowRight">Garder <kbd aria-hidden="true">→</kbd></button>
     </div>
-    <p class="tri-keys"><span><kbd>←</kbd> non</span><span><kbd>→</kbd> oui</span><span><kbd>↑</kbd> coup de cœur</span><span><kbd>⌫</kbd> annuler</span><span><kbd>↓</kbd> lire la suite</span><span><kbd>1</kbd>–<kbd>0</kbd> raisons</span></p>
+    <p class="tri-keys"><kbd>↓</kbd> lit la suite de l’annonce, <kbd>1</kbd> à <kbd>0</kbd> cochent une raison.</p>
   </section>
 
   <!-- ===== Compare ===== -->

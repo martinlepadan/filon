@@ -28,7 +28,7 @@ function duplicatesHTML(item) {
   if (!others.length) return "";
   return `<div class="dup-banner" role="note"><p><strong>Doublon possible.</strong> La même offre semble suivie ailleurs :</p>
     <ul class="list">${others.map((o) => `<li><button class="linked-btn grow" data-open="${o.id}">
-      <span class="linked-name">${esc(typo(o.title))}</span><br><span class="linked-sub">${esc(orgShort(o))} · ${COLUMN_BY_ID[o.status].title}${hostOf(o.url) ? ` · ${esc(hostOf(o.url))}` : ""}</span>
+      <span class="linked-name">${esc(typo(o.title))}</span><br><span class="linked-sub">${esc(orgShort(o))}, ${COLUMN_BY_ID[o.status].title}${hostOf(o.url) ? `, ${esc(hostOf(o.url))}` : ""}</span>
     </button></li>`).join("")}</ul>
     <p class="hint">Si c’est la même, garde la plus complète et clos l’autre (« Écartée par moi »).</p></div>`;
 }
@@ -52,7 +52,7 @@ function renderOrgs() {
   const groups = orgGroups();
   $("#orgs").innerHTML = groups.length ? groups.map((g) => {
     const offers = g.list.filter((i) => i.kind === "offre").length, contacts = g.list.length - offers;
-    const counts = [offers && plural(offers, "offre", "offres"), contacts && plural(contacts, "contact", "contacts")].filter(Boolean).join(" · ");
+    const counts = [offers && plural(offers, "offre", "offres"), contacts && plural(contacts, "contact", "contacts")].filter(Boolean).join(" et ");
     return `<section class="org">
       <header class="org-head"><h2>${esc(g.name)}</h2><span class="hint">${counts}</span></header>
       <ul class="org-list">${g.list.map((i) => {
@@ -114,7 +114,7 @@ function openCompare() {
     ["Niveau demandé", (i) => esc(ficheOf(i.id)?.niveau || "")],
     ["Date limite", (i) => (i.deadline ? `${esc(dayLabel(i.deadline))} (${relative(i.deadline)})` : esc(i.deadlineRaw || ""))],
     ["Points à régler", (i) => esc(i.flags.map((f) => FLAG[f] || f).join(", "))],
-    ["Éthique", (i) => (i.ethics ? `${i.ethics.mark} ${esc(i.ethics.text)}` : "")],
+    ["Éthique", (i) => ethicsHTML(i.ethics)],
     ["Outils cités", tools],
     ["Étape", (i) => COLUMN_BY_ID[i.status].title],
   ];
@@ -157,6 +157,8 @@ async function submitOffer(form) {
 
 /* ---------- veille status (journal_veille.json, written by app/journal.py) ---------- */
 function veilleRuns() { return state.data.veille?.passages || []; }
+/** A run that brought offers despite a few unreadable pages went fine: its remarks belong in the Veille view. */
+const partialRun = (r) => r.statut === "erreur" && r.nouvelles > 0;
 function veilleProblem() {
   const runs = veilleRuns();
   const last = runs[runs.length - 1];
@@ -165,7 +167,7 @@ function veilleProblem() {
   if (last.statut === "en cours" && last.debut && Date.now() - new Date(last.debut) > 3 * 3600e3) {
     return `Le passage de la veille du ${at(last.debut)} s’est arrêté avant la fin. Les fiches de ce jour-là peuvent être incomplètes.`;
   }
-  if (last.statut === "erreur") return `Le dernier passage de la veille (${at(last.fin)}) a rencontré un problème : ${last.erreurs.join(" ; ")}.`;
+  if (last.statut === "erreur" && !partialRun(last)) return `Le dernier passage de la veille (${at(last.fin)}) a rencontré un problème : ${last.erreurs.join(" ; ")}.`;
   const done = [...runs].reverse().find((r) => r.fin);
   if (done && daysBetween(done.fin.slice(0, 10), todayISO()) > 5) {
     return `La veille n’est pas passée depuis ${daysBetween(done.fin.slice(0, 10), todayISO())} jours (dernier passage le ${at(done.fin)}). Vérifie les tâches planifiées dans Claude Code.`;
@@ -188,10 +190,12 @@ function veilleRunsHTML() {
   const runs = veilleRuns().slice(-6).reverse();
   if (!runs.length) return "";
   const label = { ok: "terminé", erreur: "problème", "en cours": "en cours ou interrompu" };
+  const task = { express: "Veille rapide", complete: "Veille complète" };
   return `<h2 class="runs-title">Derniers passages</h2><ul class="runs">${runs.map((r) => {
     const when = r.fin || r.debut || "";
-    const what = [r.tache, label[r.statut] || r.statut, r.nouvelles != null ? plural(r.nouvelles, "nouvelle fiche", "nouvelles fiches") : ""].filter(Boolean).join(" · ");
-    return `<li class="run-${r.statut === "ok" ? "ok" : "bad"}"><span class="date">${esc(when ? `${shortDate(when.slice(0, 10))} ${when.slice(11, 16)}` : "")}</span> ${esc(what)}
+    const status = partialRun(r) ? `terminé, ${plural(r.erreurs.length, "remarque", "remarques")}` : label[r.statut] || r.statut;
+    const what = [task[r.tache] || r.tache, status, r.nouvelles != null ? plural(r.nouvelles, "nouvelle fiche", "nouvelles fiches") : ""].filter(Boolean).join(", ");
+    return `<li class="run-${r.statut === "ok" || partialRun(r) ? "ok" : "bad"}"><span class="date">${esc(when ? `${shortDate(when.slice(0, 10))} ${when.slice(11, 16)}` : "")}</span> ${esc(what)}
       ${r.erreurs?.length ? `<br><span class="hint">${esc(r.erreurs.join(" ; "))}</span>` : ""}</li>`;
   }).join("")}</ul>`;
 }
@@ -225,7 +229,7 @@ function paletteResults(q) {
   const cards = items().filter((i) => hit([i.title, i.org, i.place, i.id].join(" ")))
     .sort((a, b) => (a.status === "clos") - (b.status === "clos") || rank(a) - rank(b))
     .slice(0, 30)
-    .map((i) => ({ label: `${orgShort(i)} · ${i.title}`, kind: `${kindLabel(i)} · ${COLUMN_BY_ID[i.status].title}`, run: () => openFromLink(i.id) }));
+    .map((i) => ({ label: `${orgShort(i)} : ${i.title}`, kind: `${kindLabel(i)}, ${COLUMN_BY_ID[i.status].title}`, run: () => openFromLink(i.id) }));
   return words.length ? [...cmds, ...cards] : [...cmds, ...cards.slice(0, 8)];
 }
 function renderPalette() {

@@ -247,39 +247,57 @@ async function loadPrepDocs(item) {
 function autoRequest(item, status) {
   const kind = AUTO_REQUEST[status];
   if (item.kind !== "offre" || !kind || docDate(kind, item.id) || requested(kind, item.id)) return null;
-  return { kind, demandes: { [kind]: nowISO() }, note: ` · ${DOC_KINDS[kind].title.toLowerCase()} demandé à la veille` };
+  return { kind, demandes: { [kind]: nowISO() }, note: `, ${DOC_KINDS[kind].title.toLowerCase()} demandé à la veille` };
 }
 
 /* ---------- stats: what the offers ask for ---------- */
+/** One row per tool the offers cite; with toggles (in Profil), you say where you stand on it. */
+function needsRowHTML(s, b, toggles) {
+  const sk = skills();
+  return `
+    <li class="needs-row">
+      <span class="needs-name" title="${esc(s.offers.map((id) => orgShort(itemById(id) || { org: id })).join(", "))}">${esc(s.name)}</span>
+      <span class="bar-track" aria-hidden="true"><span class="bar-fill" style="width:${Math.round((s.n / b.n) * 100)}%"></span></span>
+      <span class="needs-n">${s.n}<span class="visually-hidden"> offres sur ${b.n}</span></span>
+      ${toggles ? `<span class="needs-toggle" role="group" aria-label="${esc(s.name)} : où tu en es">
+        ${Object.entries(SKILL_LABEL).map(([etat, label]) => `<button type="button" data-skill="${esc(s.name)}" data-etat="${etat}" aria-pressed="${sk[s.name] === etat}">${label}</button>`).join("")}
+      </span>` : ""}
+    </li>`;
+}
+
+/** Profil: where you stand on the tools the offers ask for. The kits read it. */
+function renderProfilNeeds() {
+  const el = $("#profil-needs");
+  const b = state.data.besoins;
+  const main = (b?.stack || []).filter((s) => s.n >= 2);
+  if (!main.length) { el.innerHTML = ""; return; }
+  el.innerHTML = `
+    <section class="needs">
+      <h2>Les outils que demandent les offres</h2>
+      <p class="hint">Dis où tu en es sur chacun : les kits de candidature mettent en avant ce que tu maîtrises et ne promettent pas le reste.</p>
+      <ul class="needs-list">${main.map((s) => needsRowHTML(s, b, true)).join("")}</ul>
+    </section>`;
+}
+
 function besoinsHTML() {
   const b = state.data.besoins;
   if (!b?.n) return "";
   const sk = skills();
   const main = b.stack.filter((s) => s.n >= 2);
   const once = b.stack.filter((s) => s.n < 2).map((s) => s.name);
-  const pct = (n) => Math.round((n / b.n) * 100);
-  const row = (s) => `
-    <li class="needs-row">
-      <span class="needs-name" title="${esc(s.offers.map((id) => orgShort(itemById(id) || { org: id })).join(", "))}">${esc(s.name)}</span>
-      <span class="bar-track" aria-hidden="true"><span class="bar-fill" style="width:${pct(s.n)}%"></span></span>
-      <span class="needs-n">${s.n}<span class="visually-hidden"> offres sur ${b.n}</span></span>
-      <span class="needs-toggle" role="group" aria-label="${esc(s.name)} : où tu en es">
-        ${Object.entries(SKILL_LABEL).map(([etat, label]) => `<button type="button" data-skill="${esc(s.name)}" data-etat="${etat}" aria-pressed="${sk[s.name] === etat}">${label}</button>`).join("")}
-      </span>
-    </li>`;
-  const cond = (title, counts) => `<section class="chart"><h3>${title}</h3>${bars(Object.entries(counts).map(([label, value]) => ({ label, value })))}</section>`;
+  const cond = (title, counts) => (Object.values(counts).some(Boolean) ? `<section class="chart"><h3>${title}</h3>${bars(Object.entries(counts).map(([label, value]) => ({ label, value })))}</section>` : "");
   const fourMonths = b.duree[b.dureeOk] || 0, endOfStudies = b.niveau[b.niveauFin] || 0;
   const todo = main.filter((s) => sk[s.name] === "travail").map((s) => s.name);
   return `
     <section class="needs">
       <h2>Ce que demandent les offres</h2>
-      <p class="hint">D’après les ${b.n} fiches lues par la veille. ${fourMonths} entrent dans « ${esc(b.dureeOk.toLowerCase())} », ${endOfStudies} demandent un niveau de fin d’études.
-        Indique où tu en es sur chaque outil : les kits de candidature s’en servent pour savoir quoi mettre en avant.</p>
+      <p class="hint">D’après les ${b.n} fiches lues par la veille : ${fourMonths} entrent dans « ${esc(b.dureeOk.toLowerCase())} », ${endOfStudies} demandent un niveau de fin d’études.
+        Tu peux dire où tu en es sur chaque outil dans <button class="linkish" type="button" data-goto="profil">ton profil</button>.</p>
       ${todo.length ? `<p class="needs-todo"><strong>À travailler :</strong> ${esc(todo.join(", "))}.</p>` : ""}
       <div class="needs-cols">
         <div>
           <h3>Outils et compétences cités</h3>
-          <ul class="needs-list">${main.map(row).join("")}</ul>
+          <ul class="needs-list plain">${main.map((s) => needsRowHTML(s, b, false)).join("")}</ul>
           ${once.length ? `<p class="hint">Cités une seule fois : ${esc(once.join(", "))}.</p>` : ""}
         </div>
         <div class="needs-cond">
@@ -298,8 +316,8 @@ function renderOnlineStatus() {
   const gone = items().filter(isGone);
   const when = on.verifie_le ? `Annonces vérifiées le ${dayLabel(on.verifie_le.slice(0, 10))} à ${on.verifie_le.slice(11, 16)}` : "Annonces jamais vérifiées";
   el.innerHTML = `
-    <p class="hint">${when}${gone.length ? ` · <strong class="gone-text">${plural(gone.length, "retirée", "retirées")}</strong>` : ""}.</p>
-    ${gone.length ? `<ul class="gone-list">${gone.map((i) => `<li><button class="linkish" type="button" data-open="${i.id}">${esc(orgShort(i))} · ${esc(i.title)}</button></li>`).join("")}</ul>` : ""}
+    <p class="hint">${when}${gone.length ? `, <strong class="gone-text">${plural(gone.length, "retirée", "retirées")}</strong>` : ""}.</p>
+    ${gone.length ? `<ul class="gone-list">${gone.map((i) => `<li><button class="linkish" type="button" data-open="${i.id}">${esc(orgShort(i))} : ${esc(i.title)}</button></li>`).join("")}</ul>` : ""}
     <button class="btn small" type="button" id="verify-now">Vérifier maintenant</button>`;
 }
 
@@ -391,15 +409,16 @@ function setupPrep() {
     coches[kind] = [...set];
     trySave(state.openId, { coches });
   });
-  $("#stats").addEventListener("click", async (e) => {
+  $("#stats").addEventListener("click", (e) => { if (e.target.closest("[data-goto]")) showView(e.target.closest("[data-goto]").dataset.goto); });
+  $("#profil-needs").addEventListener("click", async (e) => {
     const b = e.target.closest("[data-skill]");
     if (!b) return;
     const etat = b.getAttribute("aria-pressed") === "true" ? null : b.dataset.etat;
     try {
       const res = await api("/api/skill", { name: b.dataset.skill, etat });
       state.data.suivi.skills = res.skills;
-      renderStats();
-      $(`#stats [data-skill="${CSS.escape(b.dataset.skill)}"][data-etat="${b.dataset.etat}"]`)?.focus();
+      renderProfilNeeds();
+      $(`#profil-needs [data-skill="${CSS.escape(b.dataset.skill)}"][data-etat="${b.dataset.etat}"]`)?.focus();
     } catch (err) {
       toast(`Échec de l’enregistrement : ${err.message}`);
     }

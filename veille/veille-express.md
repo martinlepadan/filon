@@ -77,7 +77,7 @@ Si tu dois t'arrêter avant la fin, lance quand même `python3 app/journal.py fi
    Lance ensuite :
    - `python3 app/affinite.py --json` (lecture seule), pour l'affinité de chaque nouvelle offre ;
    - `python3 app/affinite.py`, pour le résumé des goûts.
-   L'affinité ne change pas la note de 1 à 5 et n'écarte jamais une offre. Écris « 🧭 » à sa place quand elle est inconnue ou sous 45 % : ces offres gardent toute leur place. Si un motif de refus pratique revient souvent (niveau, durée, dates…), dis-le dans le digest et propose d'ajuster les réglages ou profil.md, sans les changer toi-même.
+   L'affinité ne change pas la note de 1 à 5 et n'écarte jamais une offre. Écris « à découvrir » à sa place quand elle est inconnue ou sous 45 % : ces offres gardent toute leur place. Si un motif de refus pratique revient souvent (niveau, durée, dates…), dis-le dans le digest et propose d'ajuster les réglages ou profil.md, sans les changer toi-même.
 
 7. Fiche complète. Pour chaque nouvelle offre, ajoute une entrée dans `donnees/fiches.json`, sous « offres », avec la clé « o-<id> » (forme du fichier : `{"offres": {...}}` ; crée-le s'il manque). Ne modifie pas les autres entrées.
    - Champs : lue_le, source, lisible, toujours_ouverte, en_bref, missions (liste), profil (liste), stack (liste), equipe, debut, duree, remuneration, lieu, niveau, langue, candidature, avantages, bloquants (liste).
@@ -113,7 +113,8 @@ Si tu dois t'arrêter avant la fin, lance quand même `python3 app/journal.py fi
    - Avant de continuer, lance `python3 app/controle.py --depuis AAAA-MM-JJ` (la date du jour). Sans IA, il relit les brouillons, kits et préparations écrits aujourd'hui et signale les outils absents du CV et du profil, les chiffres introuvables dans les sources et les passages entre crochets. Pour chaque outil ou chiffre signalé, relis la phrase : si elle attribue à la personne quelque chose qui n'est pas dans cv.txt, profil.md ou le journal, corrige-la ou remplace l'élément par [à compléter]. Un outil cité comme exigence de l'annonce, ou un chiffre de l'annonce, peut rester.
 
 10. S'il y a au moins une nouvelle offre, écris `donnees/digests/veille_AAAA-MM-JJ_express.md` (date du jour) :
-   - un titre « Vérification express du <date> » ;
+   - un titre « Veille rapide du <date> », la date en toutes lettres (« Veille rapide du 11 décembre 2026 ») ;
+   - pas d'émoji : la note éthique s'écrit en mots (« rien à signaler », « à vérifier », « problème ») ;
    - en tête, toute offre dont la date limite tombe dans les 7 prochains jours ;
    - un tableau trié par note (note, affinité, éthique, structure, intitulé, lieu, durée, rémunération, date limite, lien, points bloquants) ;
    - les doublons repérés, les offres des entreprises suivies, les offres ajoutées dans l'app et leur fiche, les brouillons écrits, les kits et préparations écrits, les annonces retirées ;

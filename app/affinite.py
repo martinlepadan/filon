@@ -171,10 +171,10 @@ def refusals(gouts: dict) -> list[str]:
 
 
 def summary(res: dict, gouts: dict) -> str:
-    lines = [f"Goûts appris : {res['nSwipes']} swipes, exploration {round(res['exploration'] * 100)} %."]
+    lines = [f"Goûts appris : {res['nSwipes']} offres triées, dont {round(res['exploration'] * 100)} % montrées hors des habitudes."]
     lines += refusals(gouts)
     if not res["tags"]:
-        return "\n".join(lines) + "\nPas encore assez de swipes : toutes les affinités sont inconnues."
+        return "\n".join(lines) + "\nPas encore assez d'offres triées : toutes les affinités sont inconnues."
     sure = [t for t in res["tags"] if t["n"] >= 1]
     lines.append("Aimé : " + (", ".join(f"{t['value']} ({t['dim']}, {t['score']:+.2f})" for t in sure if t["score"] > 0.15)[:600] or "rien de net"))
     lines.append("Moins aimé : " + (", ".join(f"{t['value']} ({t['dim']}, {t['score']:+.2f})" for t in reversed(sure) if t["score"] < -0.15)[:600] or "rien de net"))

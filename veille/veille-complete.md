@@ -110,7 +110,7 @@ Si tu dois t'arrêter avant la fin, lance quand même `python3 app/journal.py fi
    Lance ensuite :
    - `python3 app/affinite.py --json` (lecture seule) pour lire l'affinité de chaque nouvelle offre, apprise à partir des choix du tri ;
    - `python3 app/affinite.py` pour le résumé des goûts.
-   L'affinité ne change pas la note de 1 à 5 et n'écarte jamais une offre : c'est un signal affiché à côté. Ne restreins pas tes recherches à cause d'elle. Écris « 🧭 » à sa place quand elle est inconnue ou sous 45 % : ces offres hors des goûts appris gardent toute leur place, pour que la personne ne s'enferme pas dans un seul profil d'offre.
+   L'affinité ne change pas la note de 1 à 5 et n'écarte jamais une offre : c'est un signal affiché à côté. Ne restreins pas tes recherches à cause d'elle. Écris « à découvrir » à sa place quand elle est inconnue ou sous 45 % : ces offres hors des goûts appris gardent toute leur place, pour que la personne ne s'enferme pas dans un seul profil d'offre.
    Le résumé donne aussi les « Motifs de refus » et les « Précisions écrites au refus ». Si un motif pratique revient souvent (niveau, durée, dates…), dis-le dans le digest et propose d'ajuster les réglages ou profil.md, sans les changer toi-même.
    Regarde enfin quelles offres ont obtenu une réponse (statuts « en discussion », « refus » ou « acceptée » dans offres.csv, comparés à « envoyé » et « relancé »). S'il y a au moins six envois et que les offres bien notées ne répondent pas plus que les autres, dis-le dans le digest et propose d'ajuster le barème de profil.md.
 
@@ -173,13 +173,13 @@ Si tu dois t'arrêter avant la fin, lance quand même `python3 app/journal.py fi
    Garde le titre « Questions techniques probables » et écris une question par ligne de liste, terminée par « ? », suivie des notions à revoir : l'app les reprend dans la banque de questions de l'écran Entretiens.
    Ne contacte personne, ne postule nulle part : la personne relit et décide.
 
-13. Écris `donnees/digests/veille_AAAA-MM-JJ.md` (avec la date du jour), dans cet ordre :
+13. Écris `donnees/digests/veille_AAAA-MM-JJ.md` (avec la date du jour), titré « Veille du <date> » avec la date en toutes lettres (« Veille du 11 décembre 2026 »). Pas d'émoji dans le résumé : écris la note éthique en mots (« rien à signaler », « à vérifier », « problème »). Dans cet ordre :
    - « À faire cette semaine » : les rappels et actions de l'étape 11, les relances de questions, et les dates limites à moins de 14 jours (offres de offres.csv au statut « nouvelle » ou « à faire »).
    - « Nouvelles offres » : un tableau trié par note, avec les colonnes : note, affinité, éthique, structure, intitulé, lieu, durée, rémunération, date limite, lien, projet à mettre en avant, points bloquants. Sous le tableau, détaille en une ou deux lignes chaque offre notée ⚠ ou ⛔, avec la source qui justifie la note.
    - « Doublons » : les offres déjà connues revues ailleurs, et la note ajoutée.
    - « Entreprises suivies » : les offres de `python3 app/entreprises.py` retenues ou écartées, en une ligne chacune, et les entreprises en erreur.
    - « Offres ajoutées dans l'app » : seulement s'il y en a, avec la fiche écrite.
-   - « Goûts appris » : le résumé de `python3 app/affinite.py`, en deux ou trois lignes, et une proposition d'ajustement si un motif de refus revient souvent.
+   - « Goûts appris » : le résumé de `python3 app/affinite.py`, en deux ou trois lignes de phrases simples (ce que la personne garde, ce qu'elle écarte), sans les scores ni le mot « swipe », et une proposition d'ajustement si un motif de refus revient souvent.
    - « Pages carrière » : un tableau avec une ligne par page ouverte à l'étape 3a (source, statut, offres pertinentes vues). Termine par la liste des pages illisibles ou en erreur, que la personne doit regarder elle-même.
    - « Sources » : seulement si sources.md a été créé ou modifié, avec ce qui a changé.
    - « Nouveaux contacts » : seulement s'il y en a.

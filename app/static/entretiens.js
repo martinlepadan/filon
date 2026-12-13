@@ -24,7 +24,7 @@ function bankFiltered() {
 const bankForOffer = (id) => bank().filter((q) => q.sources.some((s) => s.id === id));
 
 function sourceChip(s) {
-  const where = s.org ? ` · ${esc(s.org)}` : "";
+  const where = s.org ? `, ${esc(s.org)}` : "";
   const when = s.type === "journal" && s.date ? ` le ${esc(shortDate(s.date))}` : "";
   return `<span class="ent-src ent-src-${s.type}">${ENT_SOURCE[s.type]}${where}${when}</span>`;
 }
@@ -40,7 +40,7 @@ function questionHTML(q) {
       <p class="ent-q-text">${esc(q.texte)}</p>
       ${etatButtons(q)}
     </div>
-    <p class="ent-q-meta">${q.sources.map(sourceChip).join(" ")}${q.essais ? ` <span class="hint">· ${plural(q.essais, "essai", "essais")}</span>` : ""}</p>
+    <p class="ent-q-meta">${q.sources.map(sourceChip).join(" ")}${q.essais ? ` <span class="hint">${plural(q.essais, "essai", "essais")}</span>` : ""}</p>
     ${q.aide ? `<p class="hint">À revoir : ${esc(q.aide)}</p>` : ""}
     <details>
       <summary>${q.reponse ? "Ta réponse" : "Préparer ta réponse"}</summary>
@@ -59,7 +59,7 @@ function upcomingHTML() {
   return `<h2 class="runs-title">En discussion</h2><ul class="ent-upcoming">${list.map((i) => {
     const n = nextAction(i), mine = bankForOffer(i.id).length;
     return `<li><button class="linkish" type="button" data-open="${i.id}">${esc(orgShort(i))}</button>
-      ${n ? `<span class="hint">${esc(n.label)} · ${esc(relative(n.date))}</span>` : ""}
+      ${n ? `<span class="hint">${esc(n.label)}, ${esc(relative(n.date))}</span>` : ""}
       ${mine ? `<button class="linkish" type="button" data-ent-offer="${i.id}">${plural(mine, "question", "questions")}</button>` : ""}</li>`;
   }).join("")}</ul>`;
 }
@@ -73,7 +73,7 @@ function renderEntretiens() {
   if (offer) $("#ent-offer").innerHTML = `Questions de <strong>${esc(orgShort(offer))}</strong> <button class="linkish" type="button" data-ent-offer="">voir toutes</button>`;
   const list = bankFiltered();
   const counts = bank().reduce((c, q) => ((c[q.etat || "todo"] += 1), c), { todo: 0, revoir: 0, prete: 0 });
-  $("#ent-list").innerHTML = `<li class="ent-summary hint">${plural(bank().length, "question", "questions")} · ${plural(counts.prete, "prête", "prêtes")} · ${counts.revoir} à retravailler · ${plural(counts.todo, "pas encore travaillée", "pas encore travaillées")}</li>`
+  $("#ent-list").innerHTML = `<li class="ent-summary hint">${plural(bank().length, "question", "questions")}, ${plural(counts.prete, "prête", "prêtes")}, ${counts.revoir} à retravailler, ${plural(counts.todo, "pas encore travaillée", "pas encore travaillées")}</li>`
     + (list.length ? list.map(questionHTML).join("") : `<li class="empty">Aucune question ne correspond.</li>`);
   $("#ent-train").disabled = !list.length;
   if (ent.practice) renderPractice();

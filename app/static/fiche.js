@@ -8,6 +8,14 @@
 
 function ficheOf(id) { return state.data.fiches?.[id] || null; }
 
+/** The veille's ethics mark, said in words: ✅ nothing to report, ⚠ to check, ⛔ a problem. */
+const ETHICS_WORD = { "✅": ["Rien à signaler", ""], "⚠": ["À vérifier", "is-check"], "⛔": ["Problème", "is-no"] };
+function ethicsHTML(e) {
+  if (!e) return "";
+  const [word, cls] = ETHICS_WORD[e.mark] || ["À vérifier", "is-check"];
+  return `<span class="eth-word ${cls}">${word}</span>${e.text ? ` (${esc(e.text.replace(/\.$/, ""))})` : ""}`;
+}
+
 const listHTML = (arr, cls = "tri-list") => (arr?.length ? `<ul class="${cls}">${arr.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : "");
 
 /** Missions, profil, outils, équipe, candidature: everything below the key facts. */

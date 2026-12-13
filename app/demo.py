@@ -175,7 +175,7 @@ DIGEST = f"""# Veille du {day(-3)}
 **Marbrelune Systèmes** ⛔ : drones militaires, secteur que tu as exclu. Gardée pour information, sans brouillon.
 
 ## Goûts appris
-Les swipes penchent vers le NLP et l'ingénierie des données ; les refus portent surtout sur la durée, pas sur le sujet.
+Ce que tu gardes au tri penche vers le NLP et l'ingénierie des données ; les refus portent surtout sur la durée, pas sur le sujet.
 
 ## Pages carrière
 | Source | Statut | Offres pertinentes |

@@ -16,16 +16,16 @@ Filon aide à chercher un stage sans s'y noyer. C'est une petite application loc
 
 | | |
 |---|---|
-| ![Le tri : une offre à la fois, non, oui ou coup de cœur](docs/captures/tri.png) | ![Comparer trois offres côte à côte](docs/captures/comparer.png) |
+| ![Le tri : une offre à la fois, à écarter, garder ou entourer comme coup de cœur](docs/captures/tri.png) | ![Comparer trois offres côte à côte](docs/captures/comparer.png) |
 | **Le tri** : une offre à la fois, avec sa fiche complète. | **Comparer** jusqu'à trois offres, reste après loyer compris. |
-| ![Questions au recruteur, offre republiée et kit de candidature relu par Filon](docs/captures/questions.png) | ![Statistiques : ce qui obtient des réponses et ce que demandent les offres](docs/captures/statistiques.png) |
+| ![La fiche d'une offre à l'étape « À faire » : le kit de candidature et ce que Filon demande de relire](docs/captures/questions.png) | ![Statistiques : ce qui obtient des réponses et ce que demandent les offres](docs/captures/statistiques.png) |
 | **Les questions au recruteur**, les doublons, et le kit relu par Filon. | **Ce qui obtient des réponses**, et ce que demandent les offres, outil par outil. |
 | ![Entretiens : la banque de questions et l'entraînement chronométré](docs/captures/entretiens.png) | ![Les entreprises suivies et les offres qu'elles viennent de publier](docs/captures/entreprises.png) |
 | **Entretiens** : les questions posées, prévues et classiques, et l'entraînement. | **Les entreprises suivies**, lues sans IA par les API de leurs sites carrière. |
 
-- **Tableau des candidatures.** Les étapes sont Nouveau, À faire, Envoyé, Relancé, En discussion, Clos. Un agenda montre les relances et les dates limites. Il existe trois affichages : colonnes, tableau, par entreprise.
-- **Fiches complètes.** Pour chaque offre : missions, profil demandé, outils, rémunération, durée, niveau, points bloquants, note éthique (✅ ⚠ ⛔). Pas besoin d'ouvrir l'annonce.
-- **Le tri.** Les nouvelles offres passent une par une : non, oui ou coup de cœur. Un « non » demande pourquoi (sujet, durée, rémunération, éthique…). Filon en tire tes goûts et affiche une affinité pour chaque offre. Il n'écarte rien de lui-même.
+- **Tableau des candidatures.** Les étapes sont Nouveau, À faire, Envoyé, Relancé, En discussion, Clos, rangées comme les halls A à F d'un catalogue : chaque fiche y a son code (A1, B2…). En haut, « Aujourd'hui » montre les trois prochaines choses à faire, un entretien toujours en premier. Il existe trois affichages : colonnes, tableau, par entreprise ; les filtres sont rangés dans un menu.
+- **Fiches complètes.** Pour chaque offre : missions, profil demandé, outils, rémunération, durée, niveau, points bloquants, note éthique (rien à signaler, à vérifier ou problème). Pas besoin d'ouvrir l'annonce.
+- **Le tri.** Les nouvelles offres passent une par une : écarter, garder ou coup de cœur. Les coups de cœur sont entourés au stylo sur le tableau. Après « Écarter », Filon demande pourquoi (sujet, durée, rémunération, éthique…), sans obligation de répondre. Le tri ne s'ouvre jamais tout seul : le bouton « Trier » indique combien d'offres attendent. Filon en tire tes goûts et affiche une affinité pour chaque offre. Il n'écarte rien de lui-même.
 - **Les questions au recruteur.** Si une offre dure plus longtemps que ta période, commence trop tôt ou ne dit pas combien elle paie, Filon prépare un message à copier. Il note ensuite la réponse : la durée acceptée lève le point bloquant, le montant donné remplace « inconnue ».
 - **Kits et préparations, sur demande.** Le kit de candidature explique pourquoi toi, ce qu'il faut adapter dans le CV et comment répondre aux points bloquants. La préparation d'entretien tient compte de ce qui a coincé lors des entretiens précédents (journal « Après l'entretien »).
 - **Relus avant usage.** Filon relit chaque brouillon, kit et préparation, sans IA. Il signale un outil absent de ton CV, un chiffre qu'on ne trouve ni dans ton CV, ni dans ton profil, ni dans l'annonce, et les passages entre crochets à compléter. Une IA invente parfois un résultat : c'est là qu'on le voit.
@@ -114,4 +114,4 @@ Ce qui distingue Filon : le tri apprend de tes raisons de refus au lieu de postu
 
 ## Licence
 
-Le code est sous licence MIT. Les polices Newsreader (`app/static/fonts/`) sont sous licence SIL Open Font License 1.1.
+Le code est sous licence MIT. La police Archivo (`app/static/fonts/`) est sous licence SIL Open Font License 1.1.

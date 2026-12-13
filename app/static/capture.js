@@ -96,7 +96,7 @@ function fillOfferForm(fields, origin) {
   const box = $("#offer-known");
   box.hidden = !known;
   if (known) {
-    box.innerHTML = `<p><strong>Déjà suivie :</strong> ${esc(orgShort(known))} · ${esc(known.title)} (${COLUMN_BY_ID[known.status].title}).</p>
+    box.innerHTML = `<p><strong>Déjà suivie :</strong> ${esc(orgShort(known))}, « ${esc(known.title)} » (${COLUMN_BY_ID[known.status].title}).</p>
       <div class="row"><button class="btn small" type="button" data-known-open="${known.id}">Ouvrir la fiche</button>
       ${fields.texte_annonce ? `<button class="btn small" type="button" data-known-keep="${known.id}">Garder ce texte pour cette fiche</button>` : ""}</div>`;
   }
@@ -177,7 +177,7 @@ const watchNew = () => Object.entries(watch().trouvees || {}).filter(([, f]) => 
 function renderWatchStatus() {
   const w = watch(), n = w.suivies.length, fresh = watchNew().length;
   $("#watch-status").innerHTML = `
-    <p class="hint">${n ? `${plural(n, "entreprise suivie", "entreprises suivies")}${fresh ? ` · <strong>${plural(fresh, "offre à regarder", "offres à regarder")}</strong>` : ""}` : "Aucune entreprise suivie."}</p>
+    <p class="hint">${n ? `${plural(n, "entreprise suivie", "entreprises suivies")}${fresh ? `, <strong>${plural(fresh, "offre à regarder", "offres à regarder")}</strong>` : ""}` : "Aucune entreprise suivie."}</p>
     <button class="btn small" type="button" id="watch-open" aria-pressed="${state.digest === null && state.watchOpen === true}">Entreprises suivies</button>`;
 }
 
@@ -192,13 +192,13 @@ function renderWatch() {
   const when = w.verifie_le ? `Dernière lecture le ${dayLabel(w.verifie_le.slice(0, 10))} à ${w.verifie_le.slice(11, 16)}.` : "Jamais lues pour l’instant.";
   const offerRow = (f, actions) => `<li class="watch-offer">
       <div class="grow"><span class="linked-name">${esc(f.titre)}</span><br>
-      <span class="linked-sub">${esc(f.entreprise)}${f.lieu ? ` · ${esc(f.lieu)}` : ""}${f.contrat ? ` · ${esc(f.contrat)}` : ""}${f.publiee ? ` · publiée le ${esc(shortDate(f.publiee))}` : ""}</span></div>
+      <span class="linked-sub">${esc(f.entreprise)}${f.lieu ? `, ${esc(f.lieu)}` : ""}${f.contrat ? `, ${esc(f.contrat)}` : ""}${f.publiee ? `, publiée le ${esc(shortDate(f.publiee))}` : ""}</span></div>
       <div class="row">${extLinkHTML({ url: f.url, kind: "offre" }, "Voir", "btn small")}${actions}</div></li>`;
   const companies = w.suivies.map((c) => {
     const r = w.resultats?.[c.cle];
     const res = r ? (r.erreur ? `<span class="gone-text">${esc(r.erreur)}</span>` : `${plural(r.offres, "offre", "offres")} en ligne, ${r.retenues} pour toi`) : "pas encore lue";
     return `<li><div class="grow"><span class="linked-name">${esc(c.nom)}</span><br>
-      <span class="linked-sub">${esc(w.sites?.[c.ats] || c.ats)} · ${res}${c.source === "sources.md" ? " · depuis sources.md" : ""}</span></div>
+      <span class="linked-sub">${esc(w.sites?.[c.ats] || c.ats)}, ${res}${c.source === "sources.md" ? ", depuis sources.md" : ""}</span></div>
       ${c.source === "app" ? `<button class="btn ghost small remove" type="button" data-watch-remove="${esc(c.cle)}" aria-label="Ne plus suivre ${esc(c.nom)}" title="Ne plus suivre">${icons.close}</button>` : ""}</li>`;
   }).join("");
   $("#digest-body").innerHTML = `

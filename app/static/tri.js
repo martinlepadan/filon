@@ -39,7 +39,7 @@ const TAG_LABEL = {
   sante: "santé", assurance: "assurance", finance: "finance", telecom: "télécoms", "musique-media": "musique, médias",
   ecommerce: "e-commerce", publicite: "publicité", "conseil-data": "conseil data",
 };
-const CHOICE_LABEL = { non: "Non", oui: "Oui", coeur: "Coup de cœur" };
+const CHOICE_LABEL = { non: "écartée", oui: "gardée", coeur: "coup de cœur" };
 const tagLabel = (v) => TAG_LABEL[v] || String(v).replace(/-/g, " ");
 
 const tri = {
@@ -49,7 +49,6 @@ const tri = {
   done: [],         // ids swiped in this session, for undo
   last: null,       // { id, choice } of the last swipe, for the reasons bar
   asking: false,    // after a "non": the question sheet replaces the deck until answered or skipped
-  seenCount: 0,     // pending count at the last check
   busy: false,
 };
 
@@ -86,39 +85,30 @@ function buildOrder() {
 }
 
 /* ---------- affinity on the board, the panel and the stats ---------- */
-function affinityHTML(item) {
-  if (item.kind !== "offre") return "";
-  const sw = swipes()[item.id];
-  const a = affinityOf(item.id);
-  const bits = [];
-  if (sw?.choice === "coeur") bits.push('<span class="aff aff-love" title="Coup de cœur au tri">★ coup de cœur</span>');
-  if (a?.known) bits.push(`<span class="aff" title="Affinité apprise au tri (${a.evidence} swipes utiles)">affinité ${a.percent} %</span>`);
-  return bits.length ? SEP + bits.join(SEP) : "";
-}
 function affinityFact(item) {
   const sw = swipes()[item.id];
   const a = affinityOf(item.id);
   const parts = [];
-  parts.push(a?.known ? `${a.percent} % <span class="linked-sub">(${a.evidence} swipes utiles)</span>` : '<span class="linked-sub">pas encore assez de swipes</span>');
-  if (sw) parts.push(`<span class="linked-sub">· trié « ${CHOICE_LABEL[sw.choice]} »${sw.reasons?.length ? " : " + sw.reasons.map((r) => REASON_BY_ID[r]?.label.toLowerCase()).join(", ") : ""}</span>`);
-  return parts.join(" ");
+  parts.push(a?.known ? `${a.percent} % <span class="linked-sub">d’après ${plural(Math.max(1, Math.round(a.evidence)), "offre proche triée", "offres proches triées")}</span>` : '<span class="linked-sub">trie encore quelques offres pour la connaître</span>');
+  if (sw) parts.push(`<span class="linked-sub">Au tri : <span class="pen">${CHOICE_LABEL[sw.choice]}</span>${sw.reasons?.length ? " (" + sw.reasons.map((r) => REASON_BY_ID[r]?.label.toLowerCase()).join(", ") + ")" : ""}.</span>`);
+  return parts.join("<br>");
 }
 function tasteStatsHTML() {
   const aff = state.data.affinity;
   if (!aff) return "";
   const sure = (aff.tags || []).filter((t) => t.n >= 1);
-  const row = (t) => `<li><span class="taste-tag">${esc(tagLabel(t.value))}</span><span class="taste-dim">${esc(t.dim)}</span><span class="taste-score">${t.score > 0 ? "+" : ""}${Math.round(t.score * 100)}</span></li>`;
+  const row = (t) => `<li><span class="taste-tag">${esc(tagLabel(t.value))}</span><span class="taste-dim">${esc(t.dim)}</span></li>`;
   const liked = sure.filter((t) => t.score > 0.15).slice(0, 6);
   const disliked = sure.filter((t) => t.score < -0.15).reverse().slice(0, 6);
   const counts = Object.values(swipes()).reduce((c, s) => ((c[s.choice] = (c[s.choice] || 0) + 1), c), {});
   return `
     <section class="taste">
       <h2>Ce que le tri a appris</h2>
-      <p class="hint">${plural(aff.nSwipes, "offre triée", "offres triées")} · ${counts.coeur || 0} coups de cœur, ${counts.oui || 0} oui, ${counts.non || 0} non ·
-        exploration ${Math.round(aff.exploration * 100)} %. Rien n’est filtré : l’affinité s’affiche à côté de la note.</p>
+      <p class="hint">Sur ${plural(aff.nSwipes, "offre triée", "offres triées")}, tu en as gardé ${counts.oui || 0}, écarté ${counts.non || 0} et entouré ${plural(counts.coeur || 0, "coup de cœur", "coups de cœur")}.
+        Rien n’est caché pour autant : l’affinité s’affiche seulement à côté de la note.</p>
       ${sure.length ? `<div class="taste-cols">
-        <div><h3>Plutôt oui</h3>${liked.length ? `<ul class="taste-list">${liked.map(row).join("")}</ul>` : '<p class="empty">Rien de net pour l’instant.</p>'}</div>
-        <div><h3>Plutôt non</h3>${disliked.length ? `<ul class="taste-list">${disliked.map(row).join("")}</ul>` : '<p class="empty">Rien de net pour l’instant.</p>'}</div>
+        <div><h3>Ce que tu gardes</h3>${liked.length ? `<ul class="taste-list">${liked.map(row).join("")}</ul>` : '<p class="empty">Rien de net pour l’instant.</p>'}</div>
+        <div><h3>Ce que tu écartes</h3>${disliked.length ? `<ul class="taste-list">${disliked.map(row).join("")}</ul>` : '<p class="empty">Rien de net pour l’instant.</p>'}</div>
       </div>` : '<p class="empty">Trie quelques offres pour voir apparaître tes goûts.</p>'}
     </section>`;
 }
@@ -132,31 +122,30 @@ function triCardHTML(entryRef, depth) {
   const tags = state.data.tags?.[item.id];
   const chips = tags ? [...(tags.domaine || []), tags.structure, tags.nature, tags.secteur].filter(Boolean) : [];
   const badge = entryRef.explore
-    ? '<span class="tri-badge-explore" title="Carte choisie hors de tes goûts appris, affinité cachée">Exploration</span>'
-    : a?.known ? `<span class="tri-aff">affinité ${a.percent} %</span>` : '<span class="tri-aff muted">affinité à apprendre</span>';
+    ? '<span class="tri-aff" title="De temps en temps, le tri montre une offre loin de ce que tu gardes d’habitude, sans affinité, pour ne pas t’enfermer">Hors de tes habitudes</span>'
+    : a?.known ? `<span class="tri-aff">affinité ${a.percent} %</span>` : "";
   const remarks = humanDates(item.remarks);
   const facts = ficheFacts(item);
-  if (item.score != null) facts.push(["Note", `${pipsHTML(item.score)} ${item.score}/5`]);
-  const source = f ? `Fiche lue le ${esc(dayLabel(f.lue_le || item.seen))}${f.lisible ? "" : " · annonce illisible, d’après les notes de la veille"}` : "Pas encore de fiche complète : notes de la veille seulement";
+  if (item.score != null) facts.push(["Note de la veille", `${item.score} sur 5`]);
+  const source = f ? `Fiche lue le ${esc(dayLabel(f.lue_le || item.seen))}${f.lisible ? "" : ", d’après les notes de la veille : l’annonce était illisible"}` : "Pas encore de fiche complète : seulement les notes de la veille";
   return `
     <article class="tri-card" data-id="${item.id}" data-depth="${depth}" ${depth ? 'aria-hidden="true"' : ""}>
-      <div class="tri-stamp tri-stamp-no" aria-hidden="true">Non</div>
-      <div class="tri-stamp tri-stamp-yes" aria-hidden="true">Oui</div>
+      <div class="tri-stamp tri-stamp-no" aria-hidden="true">Écartée</div>
+      <div class="tri-stamp tri-stamp-yes" aria-hidden="true">Gardée</div>
       <div class="tri-stamp tri-stamp-love" aria-hidden="true">Coup de cœur</div>
       <div class="tri-card-scroll">
         <div class="tri-card-top">
-          <span class="kind kind-offre">${esc(orgShort(item))}</span>
           ${badge}
         </div>
         <h3 class="tri-card-title">${esc(typo(item.title))}</h3>
         <p class="tri-card-org">${esc(item.org)}</p>
         ${onlineBannerHTML(item)}
         ${f?.en_bref ? `<p class="tri-lead">${esc(f.en_bref)}</p>` : ""}
-        <dl class="tri-facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${k === "Note" ? v : esc(v)}</dd></div>`).join("")}</dl>
-        ${item.ethics ? `<p class="tri-eth"><span class="tri-eth-mark">${item.ethics.mark}</span> <span><strong>Éthique.</strong> ${esc(item.ethics.text)}</span></p>` : ""}
+        <dl class="tri-facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join("")}</dl>
+        ${item.ethics ? `<p class="tri-eth">Éthique : ${ethicsHTML(item.ethics)}</p>` : ""}
         ${ficheSections(item, { inCard: true })}
         ${remarks ? `<section class="fiche-sec"><h4>${f ? "Notes de la veille" : "Ce qu’en dit la veille"}</h4><p class="tri-remarks">${esc(remarks)}</p></section>` : ""}
-        ${item.project ? `<p class="tri-project"><span>À mettre en avant</span> ${esc(item.project)}</p>` : ""}
+        ${item.project ? `<p class="tri-project"><strong>À mettre en avant :</strong> ${esc(item.project)}</p>` : ""}
         ${chips.length ? `<ul class="tri-chips" aria-label="Étiquettes">${chips.map((c) => `<li>${esc(tagLabel(c))}</li>`).join("")}</ul>` : ""}
       </div>
       <div class="tri-card-foot">
@@ -166,7 +155,7 @@ function triCardHTML(entryRef, depth) {
     </article>`;
 }
 
-/** After a "non": what was wrong? Shown in place of the deck, so the question is really asked. */
+/** After a "non": why? Shown in place of the deck, optional: Enter or → goes on without answering. */
 function askHTML() {
   const item = itemById(tri.last.id);
   const sw = swipes()[tri.last.id] || {};
@@ -174,21 +163,19 @@ function askHTML() {
   const spotted = new Set(item.flags || []);
   return `
     <div class="tri-ask" role="group" aria-labelledby="tri-ask-q">
-      <p class="tri-ask-kicker">Écartée · ${esc(orgShort(item))}</p>
-      <h3 class="tri-ask-q" id="tri-ask-q">Qu’est-ce qui ne va pas&nbsp;?</h3>
-      <p class="tri-ask-sub">${esc(typo(item.title))}. Plusieurs choix possibles ; la veille s’en sert pour mieux filtrer.
-        ${spotted.size ? "Un point marque ce que l’annonce dit elle-même." : ""}</p>
+      <h3 class="tri-ask-q" id="tri-ask-q">Écartée. Pourquoi ?</h3>
+      <p class="tri-ask-sub">${esc(orgShort(item))}, ${esc(typo(item.title))}. Facultatif : la veille s’en sert pour mieux choisir.
+        ${spotted.size ? "Le point rouge marque ce que l’annonce dit elle-même." : ""}</p>
       <div class="tri-ask-list">${reasonsFor("non").map((r, n) => `
         <button type="button" class="tri-reason big" data-reason="${r.id}" aria-pressed="${chosen.has(r.id)}">
           <kbd>${keyOf(n)}</kbd>${r.label}${spotted.has(r.id) ? '<span class="tri-spotted" title="Repéré dans l’annonce">•</span>' : ""}
         </button>`).join("")}
       </div>
-      <label class="tri-ask-note"><span>Autre chose ? <span class="muted">facultatif</span></span>
-        <input type="text" id="tri-note" maxlength="300" autocomplete="off" value="${esc(sw.note || "")}" placeholder="Ex. : trop orienté reporting, équipe trop petite…">
+      <label class="tri-ask-note"><span>Autre chose</span>
+        <input type="text" id="tri-note" maxlength="300" autocomplete="off" value="${esc(sw.note || "")}" placeholder="Trop orienté reporting, équipe trop petite…">
       </label>
       <div class="tri-ask-foot">
-        <button class="btn primary" type="button" id="tri-ask-go">Carte suivante <kbd>Entrée</kbd></button>
-        <span class="muted">ou <kbd>→</kbd> pour passer sans répondre</span>
+        <button class="btn primary" type="button" id="tri-ask-go">Offre suivante <kbd>Entrée</kbd></button>
       </div>
     </div>`;
 }
@@ -197,7 +184,7 @@ function renderTri() {
   const left = tri.order.length - tri.pos;
   const total = tri.order.length;
   $("#tri-sub").textContent = left
-    ? `${plural(left, "offre à trier", "offres à trier")}${total > left ? ` · ${total - left} déjà faites` : ""}`
+    ? `${plural(left, "offre à trier", "offres à trier")}${total > left ? `, ${total - left} déjà ${total - left > 1 ? "faites" : "faite"}` : ""}`
     : "Tout est trié";
   const deck = $("#tri-deck");
   if (tri.asking) {
@@ -207,7 +194,7 @@ function renderTri() {
     deck.innerHTML = `
       <div class="tri-empty">
         <p class="tri-empty-title">Tout est trié.</p>
-        <p>Les coups de cœur et les oui restent dans « Nouveau », les non sont rangés dans « Clos ». La prochaine veille rouvrira le tri.</p>
+        <p>Les offres gardées restent dans « Nouveau », les écartées sont rangées dans « Clos ». La prochaine veille en apportera d’autres.</p>
         <button class="btn primary" type="button" id="tri-finish">Retour au tableau</button>
       </div>`;
     $("#tri-finish").addEventListener("click", closeTri);
@@ -412,7 +399,6 @@ function openTri() {
 function closeTri() {
   if (tri.asking) { finishAsk(); }
   tri.open = false;
-  tri.seenCount = pendingOffers().length;
   $("#tri").hidden = true;
   document.body.classList.remove("tri-on");
   updateTriButton();
@@ -421,16 +407,13 @@ function closeTri() {
   (triReturnFocus && document.contains(triReturnFocus) ? triReturnFocus : $("#tri-open"))?.focus?.({ preventScroll: true });
 }
 
-/** Called by app.js after a background refresh: a veille may have brought new cards. */
+/** Called by app.js after a background refresh: a veille may have brought new cards. The pile waits
+    to be opened: the morning look at the board comes first. */
 function triAfterRefresh() {
-  const n = pendingOffers().length;
-  if (!tri.open && n > tri.seenCount) openTri();
-  tri.seenCount = n;
   updateTriButton();
 }
 
-/** autoOpen: false when Filon opens on a given card (a notification), or anywhere else than the board. */
-function setupTri({ autoOpen = true } = {}) {
+function setupTri() {
   $("#tri-open").addEventListener("click", openTri);
   $("#tri-close").addEventListener("click", closeTri);
   $("#tri-actions").addEventListener("click", (e) => {
@@ -476,8 +459,5 @@ function setupTri({ autoOpen = true } = {}) {
     else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
   });
 
-  tri.seenCount = pendingOffers().length;
   updateTriButton();
-  // at launch, open straight away if there are cards left to sort
-  if (tri.seenCount && autoOpen) openTri();
 }

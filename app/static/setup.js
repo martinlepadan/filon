@@ -43,7 +43,7 @@ function stepCvHTML() {
     <p class="lead">La veille lit ton CV pour noter les offres et préparer tes candidatures. Il reste sur ton ordinateur, dans le dossier de données de Filon.</p>
     <label class="drop" id="cv-drop">
       <input type="file" id="cv-file" accept=".pdf,.docx,.odt,.txt,.md">
-      <span><strong>${c.fichier ? "Remplacer le CV" : "Choisir ton CV"}</strong> ou le déposer ici · PDF, DOCX, ODT, TXT ou MD</span>
+      <span><strong>${c.fichier ? "Remplacer le CV" : "Choisir ton CV"}</strong> ou le déposer ici (PDF, DOCX, ODT, TXT ou MD)</span>
       ${c.fichier ? `<span class="hint">Actuel : ${esc(c.fichier)}</span>` : ""}
     </label>
     <p class="hint" id="cv-msg" aria-live="polite">${c.fichier && !c.texte_present && !c.pdftotext ? "Le texte du PDF n’a pas pu être lu (installe <code>poppler-utils</code>) : colle-le ci-dessous." : ""}</p>
@@ -109,7 +109,7 @@ function stepEnviesHTML() {
       <textarea id="s-domaines" rows="5" placeholder="LLM et NLP : agents, évaluation, RAG&#10;Data engineering avec du vrai code&#10;Vision par ordinateur">${esc(r.domaines.join("\n"))}</textarea></label>
     <fieldset class="chips-field"><legend class="field-label">Types de structure</legend>${ideasHTML("structures", STRUCTURE_IDEAS)}</fieldset>
     <fieldset class="chips-field"><legend class="field-label">À éviter (secteurs, pratiques)</legend>${ideasHTML("exclusions", EXCLUSION_IDEAS)}
-      <p class="hint">Chaque offre reçoit une note éthique (✅, ⚠ ou ⛔) : elle signale, elle n’écarte rien.</p></fieldset>
+      <p class="hint">Chaque offre reçoit une note éthique (rien à signaler, à vérifier ou problème) : elle signale, elle n’écarte rien.</p></fieldset>
     <label class="field"><span class="field-label">Langues</span><input type="text" id="s-langues" value="${esc(r.langues || "")}" placeholder="français, anglais C1"></label>
     <div class="grid-2">
       <label class="field"><span class="field-label">Points forts à mettre en avant</span><textarea id="s-forts" rows="3">${esc(r.points_forts || "")}</textarea></label>
@@ -129,7 +129,7 @@ function stepFinHTML() {
       ${row("Recherche", { stage: "Stage", alternance: "Alternance", emploi: "Premier emploi" }[r.recherche])}
       ${row("Période", period)}
       ${row("Formation", [r.formation.niveau, r.formation.ecole].filter(Boolean).join(", "))}
-      ${row("Lieux", r.lieux.join(", ") + (r.teletravail ? " · télétravail accepté" : ""))}
+      ${row("Lieux", r.lieux.join(", ") + (r.teletravail ? ", télétravail accepté" : ""))}
       ${row("Rémunération minimale", r.remuneration_min ? `${r.remuneration_min} € par mois` : "")}
       ${row("Domaines", r.domaines.join(" ; "))}
       ${row("À éviter", r.exclusions.join(", "))}

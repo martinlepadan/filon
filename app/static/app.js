@@ -276,7 +276,7 @@ function cardHTML(item) {
   const fresh = isNew(item) ? '<span class="new-dot" title="Nouveau depuis ta dernière visite"></span><span class="visually-hidden">, nouveau</span>' : "";
   const code = state.codes[item.id];
   return `
-    <article class="card ${item.status === "clos" ? "closed" : ""} ${isLoved(item) ? "loved" : ""} ${state.openId === item.id ? "current" : ""}" draggable="true" data-id="${item.id}">
+    <article class="card ${item.status === "clos" ? "closed" : ""} ${isLoved(item) ? "loved" : ""} ${state.openId === item.id ? "current" : ""}" data-id="${item.id}">
       ${code ? `<span class="card-code" aria-hidden="true">${code}</span>` : ""}
       <h3 class="card-title"><button class="card-open" type="button" aria-expanded="${state.openId === item.id}">${esc(typo(item.title))}</button>${fresh}${isLoved(item) ? '<span class="visually-hidden">, coup de cœur</span>' : ""}</h3>
       <p class="card-org">${esc(item.org)}${kindHTML(item) ? SEP + kindHTML(item) : ""}</p>
@@ -449,43 +449,75 @@ function renderAgenda() {
     ${rest > 0 && state.todayOpen ? `<ol class="today-all">${all.slice(ROUTE_STOPS).map((s) => `<li>${stop(s)}</li>`).join("")}</ol>` : ""}`;
 }
 
-/* ---------- drag and drop ---------- */
+/* ---------- drag and drop ----------
+   By hand rather than with the browser's drag: the card follows the pointer held by its middle,
+   the same in every browser and in the Filon window, and the column under the pointer is the one
+   it lands in. A press that moves less than a few pixels stays a click. */
 function setupDnD() {
   const board = $("#board");
-  let dragId = null;
-  board.addEventListener("dragstart", (e) => {
-    const card = e.target.closest(".card");
-    if (!card) return;
-    dragId = card.dataset.id;
-    // hold the card by its middle, so the pointer is where the card will land; the source fades
-    // only after the browser has taken its picture, so the card under the pointer stays solid
-    const r = card.getBoundingClientRect();
-    e.dataTransfer.setDragImage(card, r.width / 2, r.height / 2);
-    requestAnimationFrame(() => card.classList.add("dragging"));
-    e.dataTransfer.effectAllowed = "move";
-    e.dataTransfer.setData("text/plain", dragId);
-  });
-  const clear = () => board.querySelectorAll(".column.drop").forEach((c) => c.classList.remove("drop"));
-  board.addEventListener("dragend", (e) => { e.target.closest(".card")?.classList.remove("dragging"); clear(); dragId = null; });
-  board.addEventListener("dragover", (e) => {
-    const col = e.target.closest(".column");
-    if (!col || !dragId) return;
+  const START = 6;
+  let press = null;   // { card, id, x, y, ghost, col }
+  let quietUntil = 0;
+  window.addEventListener("click", (e) => { if (performance.now() < quietUntil) { e.stopPropagation(); e.preventDefault(); } }, true);
+  const columnAt = (x, y) => document.elementFromPoint(x, y)?.closest("#board .column") ?? null;
+  const mark = (col) => {
+    if (press.col === col) return;
+    press.col?.classList.remove("drop");
+    press.col = col;
+    col?.classList.add("drop");
+  };
+  const place = (x, y) => { press.ghost.style.transform = `translate(${x - press.w / 2}px, ${y - press.h / 2}px) rotate(-1.5deg)`; };
+  const end = (drop) => {
+    if (!press) return;
+    const { card, id, ghost, col } = press;
+    window.removeEventListener("pointermove", onMove);
+    window.removeEventListener("pointerup", onUp);
+    window.removeEventListener("pointercancel", onCancel);
+    window.removeEventListener("keydown", onKey, true);
+    press = null;
+    if (!ghost) return;
+    ghost.remove();
+    card.classList.remove("dragging");
+    document.body.classList.remove("is-dragging");
+    col?.classList.remove("drop");
+    quietUntil = performance.now() + 250;   // the release after a drag must not open the card it started on
+    if (drop && col) moveTo(id, col.dataset.col);
+  };
+  const onMove = (e) => {
+    if (!press) return;
+    if (!press.ghost) {
+      if (Math.hypot(e.clientX - press.x, e.clientY - press.y) < START) return;
+      const r = press.card.getBoundingClientRect();
+      press.w = r.width; press.h = r.height;
+      const ghost = press.card.cloneNode(true);
+      ghost.classList.add("drag-ghost");
+      ghost.removeAttribute("data-id");
+      ghost.setAttribute("aria-hidden", "true");
+      ghost.style.width = `${r.width}px`;
+      document.body.append(ghost);
+      press.ghost = ghost;
+      press.card.classList.add("dragging");
+      document.body.classList.add("is-dragging");
+    }
     e.preventDefault();
-    if (!col.classList.contains("drop")) { clear(); col.classList.add("drop"); }
+    place(e.clientX, e.clientY);
+    mark(columnAt(e.clientX, e.clientY));
+  };
+  const onUp = () => end(true);
+  const onCancel = () => end(false);
+  const onKey = (e) => { if (e.key === "Escape" && press?.ghost) { e.stopPropagation(); end(false); } };
+  board.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 || !e.isPrimary || press) return;
+    const card = e.target.closest(".card[data-id]");
+    if (!card || e.target.closest("input, select, textarea, a[href]")) return;
+    press = { card, id: card.dataset.id, x: e.clientX, y: e.clientY, ghost: null, col: null };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
+    window.addEventListener("keydown", onKey, true);
   });
-  board.addEventListener("dragleave", (e) => {
-    const col = e.target.closest(".column");
-    if (col && !col.contains(e.relatedTarget)) col.classList.remove("drop");
-  });
-  board.addEventListener("drop", (e) => {
-    const col = e.target.closest(".column");
-    if (!col || !dragId) return;
-    e.preventDefault();
-    clear();
-    const id = dragId;
-    dragId = null;
-    moveTo(id, col.dataset.col);
-  });
+  // no native drag of the text or the button inside a card
+  board.addEventListener("dragstart", (e) => { if (e.target.closest?.(".card")) e.preventDefault(); });
 }
 
 /* ---------- saving ---------- */

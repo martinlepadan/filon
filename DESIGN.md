@@ -187,7 +187,7 @@ A monochrome print palette with two inks of meaning: hall red for the catalogue'
 - **Strong Hairline** (#85817a): dividers inside a cell or segmented control, dashed empty-hall outline.
 
 ### Named Rules
-**Cursors.** The pointer is an ink arrow with a paper outline; over anything you can act on it becomes a biro pen, nib first (the nib is the hotspot). Text fields keep the text cursor. The dock icon and favicon are the wordmark's F: paper on hall red, square.
+**Cursor.** One small orange triangle (#e8642c, light outline) everywhere you point or act; text fields keep the text cursor. It is the one orange in the system and lives only in the pointer. A card being moved is a copy held by its middle under the pointer, tilted 1.5°, with the lift shadow. The dock icon and favicon are the wordmark's F: paper on hall red, square.
 
 **The Spot Red Rule.** Hall red appears only on hall letters (the wordmark's F included), the masthead rule and the sort's heading rule; late red only on what is overdue or wrong. Never use red for emphasis, buttons or decoration.
 

@@ -457,7 +457,11 @@ function setupDnD() {
     const card = e.target.closest(".card");
     if (!card) return;
     dragId = card.dataset.id;
-    card.classList.add("dragging");
+    // hold the card by its middle, so the pointer is where the card will land; the source fades
+    // only after the browser has taken its picture, so the card under the pointer stays solid
+    const r = card.getBoundingClientRect();
+    e.dataTransfer.setDragImage(card, r.width / 2, r.height / 2);
+    requestAnimationFrame(() => card.classList.add("dragging"));
     e.dataTransfer.effectAllowed = "move";
     e.dataTransfer.setData("text/plain", dragId);
   });

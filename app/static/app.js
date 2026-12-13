@@ -827,14 +827,32 @@ function setupPanelClicks() {
 }
 
 /* ---------- markdown (the subset the veille writes) ---------- */
-function inline(md) {
-  let s = esc(typo(md));
+/** Emphasis and code inside a piece of text that holds no link (escaped first: only tags without attributes are added). */
+function emphasis(text) {
+  let s = esc(text);
   s = s.replace(/`([^`]+)`/g, "<code>$1</code>");
-  s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
   s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
   s = s.replace(/(^|[\s(])\*([^*\s][^*]*)\*/g, "$1<em>$2</em>");
-  s = s.replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g, '$1<a href="$2" target="_blank" rel="noopener noreferrer">$2</a>');
   return s;
+}
+/** One pass over the raw text: links are cut out first and built from escaped parts, so no regex
+    ever runs over HTML already made (the veille writes this text from web pages). */
+const LINK = /\[([^\]]+)\]\((https?:\/\/[^\s()<>"'`]+)\)|(^|[\s(])(https?:\/\/[^\s()<>"'`]+)/g;
+function inline(md) {
+  const src = typo(md);
+  const a = (url, label) => `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+  let out = "", last = 0, m;
+  LINK.lastIndex = 0;
+  while ((m = LINK.exec(src))) {
+    if (m[2]) {
+      out += emphasis(src.slice(last, m.index)) + a(m[2], emphasis(m[1]));
+    } else {
+      const url = m[4].replace(/[.,;:!?]+$/, "");        // a full stop after a bare link is not part of it
+      out += emphasis(src.slice(last, m.index) + m[3]) + a(url, esc(url)) + esc(m[4].slice(url.length));
+    }
+    last = LINK.lastIndex;
+  }
+  return out + emphasis(src.slice(last));
 }
 function markdown(src) {
   const lines = src.replace(/\r/g, "").split("\n");

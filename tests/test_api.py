@@ -58,6 +58,12 @@ class Api(unittest.TestCase):
         self.assertEqual(offers["o-1"]["ville"], "Paris")
         self.assertEqual(st["periode"], "4 mois, de mai à août 2027")
 
+    def test_rows_with_a_strange_id_are_left_out(self):
+        with (DATA / "offres.csv").open("a", encoding="utf-8") as f:
+            f.write('3" onmouseover="x;2026-12-03;Evil;Titre;Paris;;;;;nouvelle;;\n')
+        ids = [i["id"] for i in call("/api/state")[1]["items"]]
+        self.assertEqual(ids, ["o-1", "o-2"])
+
     def test_other_host_is_refused(self):
         code, _ = call("/api/state", headers={"Host": "evil.example:80"})
         self.assertEqual(code, 403)

@@ -255,6 +255,8 @@ def build_items(fiches: dict, settings: dict | None = None) -> list[dict]:
     drafts = {p.stem for p in DRAFTS.glob("*.md")} if DRAFTS.exists() else set()
     _, offres = read_csv(OFFRES)
     for r in offres:
+        if not (r.get("id") or "").strip().isdigit():
+            continue      # the card id goes into HTML attributes and URLs: digits only, like the veille writes them
         oid = row_id("offre", r)
         notes = r.get("notes", "") or ""
         fiche = fiches.get(oid, {})

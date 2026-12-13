@@ -444,7 +444,7 @@ function renderAgenda() {
   }
   const rest = all.length - ROUTE_STOPS;
   el.innerHTML = `${head}
-    <ol class="route">${all.slice(0, ROUTE_STOPS).map((s) => `<li>${stop(s)}</li>`).join("")}</ol>
+    <ol class="route" style="--n: ${Math.min(all.length, ROUTE_STOPS)}">${all.slice(0, ROUTE_STOPS).map((s) => `<li>${stop(s)}</li>`).join("")}</ol>
     ${rest > 0 ? `<button class="btn ghost today-more" type="button" data-today-more aria-expanded="${state.todayOpen}">${state.todayOpen ? "Replier" : `Voir les ${rest} autres`}</button>` : ""}
     ${rest > 0 && state.todayOpen ? `<ol class="today-all">${all.slice(ROUTE_STOPS).map((s) => `<li>${stop(s)}</li>`).join("")}</ol>` : ""}`;
 }

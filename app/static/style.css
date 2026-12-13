@@ -156,17 +156,20 @@ main { padding: 20px 28px 48px; overflow-anchor: none; }
 /* ---------- today: the route ---------- */
 .today { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px 26px; margin-bottom: 18px; }
 .today-title { margin: 0; font-size: 44px; }
-.route { list-style: none; display: flex; margin: 0; padding: 0; min-width: 0; }
-.route li { position: relative; flex: 1 1 0; min-width: 0; padding-top: 26px; }
-.route li + li { margin-left: 18px; }
-.route li::before, .route li:not(:last-child)::after { content: ""; position: absolute; background: var(--biro); }
-.route li::before {   /* the stop: a small hand circle */
-  left: 2px; top: 5px; width: 18px; height: 15px;
-  -webkit-mask: var(--pen-circle) center / 100% 100% no-repeat; mask: var(--pen-circle) center / 100% 100% no-repeat;
+/* one hand line from the first stop to the last, each stop a small circle drawn on it.
+   Stops share the width equally, so the last centre is known: (100% + gap) / n from the right, less the gap and the dot offset. */
+.route { --n: 3; --gap: 18px; --dot-x: 11px; --dot-y: 14px; position: relative; list-style: none; display: flex; gap: var(--gap); margin: 0; padding: 0; min-width: 0; }
+.route::before {
+  content: ""; position: absolute; top: calc(var(--dot-y) - 7px); height: 12px;
+  left: var(--dot-x); right: calc((100% + var(--gap)) / var(--n) - var(--gap) - var(--dot-x));
+  background: var(--biro); -webkit-mask: var(--pen-line) center / 100% 100% no-repeat; mask: var(--pen-line) center / 100% 100% no-repeat;
 }
-.route li:not(:last-child)::after {   /* the way to the next stop */
-  left: 22px; right: -16px; top: 8px; height: 10px;
-  -webkit-mask: var(--pen-line) center / 100% 100% no-repeat; mask: var(--pen-line) center / 100% 100% no-repeat;
+.route li { position: relative; flex: 1 1 0; min-width: 0; padding-top: 28px; }
+.route li::before, .route li::after { content: ""; position: absolute; left: calc(var(--dot-x) - 10px); top: calc(var(--dot-y) - 8.5px); width: 20px; height: 17px; }
+.route li::before { background: var(--paper); border-radius: 50%; transform: scale(.82); }   /* the line stops at the circle's edge */
+.route li::after {
+  background: var(--biro);
+  -webkit-mask: var(--pen-circle) center / 100% 100% no-repeat; mask: var(--pen-circle) center / 100% 100% no-repeat;
 }
 .stop {
   display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 10px; align-items: baseline; width: 100%;
@@ -750,7 +753,6 @@ body.tri-on { overflow: hidden; }
   main { padding: 14px 16px 40px; }
   .route { flex-direction: column; }
   .route::before { display: none; }
-  .route li + li { margin-left: 0; }
   .items-table .opt { display: none; }
   .items-table .t-title { min-width: 200px; }
   .table-view { max-height: none; }

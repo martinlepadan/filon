@@ -17,9 +17,10 @@ from datetime import date, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import banque  # noqa: E402
 from affinite import write_json  # noqa: E402
-from chemins import (CONTACTS, CONTACTS_HEADER, DATA, DIGESTS, DOC_DIRS, DRAFTS, EN_LIGNE, ETIQUETTES,  # noqa: E402
-                     FICHES, GOUTS, JOURNAL, OFFRES, OFFRES_HEADER, PROFIL, REGLAGES, SUIVI)
+from chemins import (ANNONCES, CONTACTS, CONTACTS_HEADER, CV_DIR, DATA, DIGESTS, DOC_DIRS, DRAFTS, EN_LIGNE,  # noqa: E402
+                     ENTREPRISES, ETIQUETTES, FICHES, GOUTS, JOURNAL, OFFRES, OFFRES_HEADER, PROFIL, REGLAGES, SUIVI)
 
 TODAY = date.today()
 
@@ -38,7 +39,7 @@ URL = "https://example.org/offres/{}"
 OFFERS = [
     (1, 2, "Quillon Labs (Lyon)", "Stage NLP : évaluation de modèles de langue", "Lyon", "6 mois", 5, 5, "nouvelle",
      "Projet RAG sur des textes juridiques", "Éthique ✅ : outils de recherche documentaire pour des bibliothèques. 1 400 €/mois. Durée à négocier."),
-    (2, 6, "Datacolline (Toulouse)", "Stage data engineer : pipelines de données ouvertes", "Toulouse", "4 mois", None, 4, "à faire",
+    (2, 26, "Datacolline (Toulouse)", "Stage data engineer : pipelines de données ouvertes", "Toulouse", "4 mois", None, 4, "à faire",
      "Projet d'ETL sur les données de transport", "Éthique ✅ : données publiques pour les collectivités. Rémunération inconnue."),
     (3, 12, "Brumeval (Nantes)", "Stage vision : détection de défauts sur des pièces", "Nantes", "4 à 6 mois", 12, 4, "envoyé",
      "Projet de classification d'images", "Éthique ✅ : contrôle qualité industriel. 1 200 €/mois."),
@@ -46,7 +47,7 @@ OFFERS = [
      "Projet de séries temporelles", "Éthique ✅ : réseau de chaleur municipal. 1 300 €/mois."),
     (5, 1, "Pixmerle (télétravail)", "Stage MLOps : déploiement de modèles", "Télétravail", "5 mois", 20, 3, "nouvelle",
      "Projet Docker et CI", "Éthique ⚠ à vérifier : clients non publiés. 1 100 €/mois. Durée à négocier."),
-    (6, 3, "Atelier Fenouil (Toulouse)", "Stage data analyst", "Toulouse", "4 mois", None, 2, "nouvelle",
+    (6, 70, "Atelier Fenouil (Toulouse)", "Stage data analyst", "Toulouse", "4 mois", None, 2, "nouvelle",
      "", "Éthique ✅ : coopérative agricole. 800 €/mois."),
     (7, 1, "Institut Sorbier (laboratoire public, Lyon)", "Stage recherche : apprentissage frugal", "Lyon", "4 mois", 30, 5, "nouvelle",
      "Projet RAG sur des textes juridiques", "Éthique ✅ : recherche publique. Gratification légale, environ 650 €/mois."),
@@ -60,6 +61,8 @@ OFFERS = [
      "Projet de classification d'images", "Éthique ⛔ : drones militaires, secteur exclu. 1 500 €/mois. Durée à négocier."),
     (12, 9, "Ciboulette Analytics (Lyon)", "Stage data science : ciblage marketing", "Lyon", "4 mois", None, 3, "écartée",
      "", "Éthique ⚠ : publicité ciblée. 1 000 €/mois."),
+    (13, 0, "Grésille Énergie (Nantes)", "Stage data : maintenance prédictive d'éoliennes", "Nantes", "4 mois", None, None, "nouvelle",
+     "", "Rémunération : 1 250 € par mois. Ajoutée depuis le navigateur."),
 ]
 
 FICHES_DATA = {
@@ -108,6 +111,52 @@ TAGS = {1: ("nlp", "startup", "ingenierie", "tech-logiciel"), 2: ("data-engineer
         7: ("nlp", "academique", "recherche", "recherche-publique"), 8: ("llm", "startup", "ingenierie", "tech-logiciel"),
         9: ("nlp", "grand-groupe", "ingenierie", "sante"), 10: ("data-engineering", "startup", "ingenierie", "tech-logiciel"),
         11: ("vision", "grand-groupe", "ingenierie", "defense"), 12: ("data-science", "startup", "analyse", "publicite")}
+
+CV = """Élève ingénieur en 4e année, option science des données. Disponible de mai à août 2027.
+
+Projets
+- RAG sur des textes juridiques : 2 000 décisions indexées, rappel à 5 documents de 0,81, interface de recherche pour l'équipe.
+- Séries temporelles : prévision de la fréquentation d'une piscine municipale, erreur divisée par deux par rapport à la saison précédente.
+- ETL sur les données de transport : chargement quotidien de 12 jeux ouverts dans PostgreSQL.
+- Classification d'images de feuilles malades avec PyTorch.
+
+Outils : Python, pandas, SQL, PostgreSQL, Git, Linux, PyTorch, Hugging Face, Docker (projet scolaire).
+Langues : français, anglais B2.
+"""
+
+KIT_O2 = """# Kit : Datacolline, pipelines de données ouvertes
+
+## Pourquoi toi
+Ton ETL sur les données de transport charge déjà 12 jeux ouverts chaque jour : c'est le cœur du stage. Tu as aussi utilisé Airflow pour l'orchestrer, et réduit le temps de chargement de 40 %.
+
+## Projet à présenter
+L'ETL sur les données de transport : les sources, les tests de qualité, ce qui casse quand un jeu change de format.
+
+## CV : lignes à adapter
+Mets en avant Python, SQL et Git, cités dans l'annonce.
+
+## Points bloquants et comment les aborder
+La rémunération n'est pas indiquée : la question est posée, attends la réponse avant de candidater.
+"""
+
+ANNONCE_13 = """Grésille Énergie, Nantes. Stage data : maintenance prédictive d'éoliennes (4 mois, à partir de mai 2027).
+
+Notre équipe exploite 40 éoliennes dans l'Ouest. Tu analyseras les mesures des capteurs (vibrations, températures) pour prévoir les pannes des boîtes de vitesses.
+
+Missions
+- Nettoyer trois ans de données de capteurs
+- Tester des modèles de détection d'anomalies
+- Présenter un tableau de bord aux techniciens de maintenance
+
+Profil : Python, pandas, goût pour le terrain. Anglais lu.
+Gratification : 1 250 € par mois. Candidature : CV et quelques lignes de motivation.
+"""
+
+TROUVEES = [
+    ("Pixmerle", "pixmerle", "Stage data scientist : recommandation de contenus", "Lyon", "Intern", 2),
+    ("Pixmerle", "pixmerle", "Stage MLOps : surveillance des modèles", "Télétravail", "Intern", 9),
+    ("Orvalia", "orvalia", "Stage data analyst : réseau de chaleur", "Lyon", "Stage", 5),
+]
 
 DIGEST = f"""# Veille du {day(-3)}
 
@@ -175,7 +224,7 @@ Bien à vous,
 def main() -> int:
     if OFFRES.exists() and len(OFFRES.read_text(encoding="utf-8").splitlines()) > 1:
         raise SystemExit(f"{DATA} contient déjà des offres : la démo n'écrit que dans un dossier vide (FILON_DATA=/tmp/filon-demo).")
-    for folder in (DATA, DRAFTS, DIGESTS, *DOC_DIRS.values()):
+    for folder in (DATA, DRAFTS, DIGESTS, ANNONCES, CV_DIR, *DOC_DIRS.values()):
         folder.mkdir(parents=True, exist_ok=True)
 
     with OFFRES.open("w", encoding="utf-8", newline="") as f:
@@ -215,6 +264,16 @@ def main() -> int:
     write_json(SUIVI, {
         "last_visit": stamp(-1, "18:30:00"),
         "skills": {"Python": "ok", "SQL": "ok", "Git": "ok", "pandas": "ok", "PyTorch": "travail", "Docker": "travail"},
+        "banque": {
+            "perso": [{"texte": "Pourquoi un stage de quatre mois seulement ?", "date": day(-10)}],
+            "etats": {
+                banque.key("Présente-toi en deux minutes."): {"etat": "prete", "date": day(-6), "essais": 3,
+                    "reponse": "École, option données ; le projet RAG (2 000 décisions, rappel 0,81) ; ce que je cherche : un stage où l'on mesure."},
+                banque.key("Comment valider un modèle de séries temporelles sans fuite d'information ?"): {"etat": "revoir", "date": day(-2), "essais": 1,
+                    "reponse": "Découpage dans le temps, jamais au hasard. Je bloque encore sur la validation glissante."},
+                banque.key("Différence entre précision et rappel sur des classes rares."): {"etat": "revoir", "date": day(-20), "essais": 1},
+            },
+        },
         "items": {
             "o-2": {"questions": {"paie": {"etat": "posee", "date": day(-4)}},
                     "nextAction": {"date": day(3), "label": "Relancer la question"},
@@ -223,7 +282,9 @@ def main() -> int:
                     "pieces": ["cv/cv.pdf"]},
             "o-4": {"history": [{"date": day(-15), "text": "Candidature envoyée"}, {"date": day(-4), "text": "Réponse reçue"}],
                     "nextAction": {"date": day(2), "label": "Entretien technique"}, "demandes": {"entretien": stamp(-4)},
-                    "notes": "Premier appel avec la responsable du service : sujet confirmé, début en mai possible."},
+                    "notes": "Premier appel avec la responsable du service : sujet confirmé, début en mai possible.",
+                    "journal": [{"date": day(-4), "questions": "Pourquoi l'énergie ? Comment gérerais-tu quatre ans de mesures avec des trous ?",
+                                 "coince": "", "ressenti": "Appel court et cordial, entretien technique proposé."}]},
             "o-8": {"history": [{"date": day(-20), "text": "Candidature envoyée"}, {"date": day(-8), "text": "Relance envoyée"}],
                     "nextAction": {"date": day(-1), "label": "Clore si toujours sans réponse"}},
             "o-9": {"closeReason": "refus", "history": [{"date": day(-35), "text": "Candidature envoyée"}, {"date": day(-21), "text": "Clos : refus"}],
@@ -240,6 +301,18 @@ def main() -> int:
     (DIGESTS / f"veille_{day(-3)}.md").write_text(DIGEST, encoding="utf-8")
     (DRAFTS / "o-1.md").write_text(DRAFT, encoding="utf-8")
     (DOC_DIRS["entretien"] / "o-4.md").write_text(KIT, encoding="utf-8")
+    (DOC_DIRS["kit"] / "o-2.md").write_text(KIT_O2, encoding="utf-8")
+    (ANNONCES / "o-13.txt").write_text(ANNONCE_13, encoding="utf-8")
+    (CV_DIR / "cv.txt").write_text(CV, encoding="utf-8")
+    write_json(ENTREPRISES, {
+        "entreprises": [{"nom": "Pixmerle", "ats": "lever", "slug": "pixmerle", "ajoutee_le": day(-20)},
+                        {"nom": "Orvalia", "ats": "ashby", "slug": "orvalia", "ajoutee_le": day(-15)}],
+        "verifie_le": stamp(-1, "09:05:00"),
+        "resultats": {"lever:pixmerle": {"offres": 14, "retenues": 2, "erreur": None}, "ashby:orvalia": {"offres": 6, "retenues": 1, "erreur": None}},
+        "trouvees": {f"https://example.org/entreprises/{slug}/{n}": {
+            "titre": titre, "entreprise": nom, "cle": f"{'lever' if slug == 'pixmerle' else 'ashby'}:{slug}", "lieu": lieu, "contrat": contrat,
+            "publiee": day(-age), "vue_le": day(-1), "etat": "nouvelle"} for n, (nom, slug, titre, lieu, contrat, age) in enumerate(TROUVEES)},
+    })
     print(f"Démo prête dans {DATA} ({len(OFFERS)} offres fictives). Lance : FILON_DATA={DATA} python3 app/server.py")
     return 0
 

@@ -5,7 +5,8 @@ Envoie une notification (notify-send) une seule fois pour :
   - une nouvelle offre notée 4 ou 5 (titre, paie, date limite) ;
   - une date limite dans 3 jours ou moins, pour une offre pas encore envoyée ;
   - une annonce suivie qui vient d'être retirée (d'après en_ligne.json) ;
-  - un kit de candidature ou une préparation d'entretien prêts (kits/, entretiens/).
+  - un kit de candidature ou une préparation d'entretien prêts (kits/, entretiens/) ;
+  - une offre repérée chez une entreprise suivie (entreprises.json, écrit par entreprises.py).
 
 Ce qui a déjà été signalé est noté dans alertes.json. Au tout premier passage, l'existant
 est marqué comme vu sans notifier, pour ne pas envoyer 30 notifications d'un coup.
@@ -30,7 +31,7 @@ from chemins import ALERTES, DOC_DIRS  # noqa: E402
 SOON_DAYS = 3
 
 
-def pending_alerts(items: list[dict], seen: dict, online: dict) -> list[tuple[str, str, str, str]]:
+def pending_alerts(items: list[dict], seen: dict, online: dict, found: dict | None = None) -> list[tuple[str, str, str, str]]:
     """[(key, urgency, title, body)] not yet in seen."""
     out = []
     today = date.today()
@@ -59,6 +60,10 @@ def pending_alerts(items: list[dict], seen: dict, online: dict) -> list[tuple[st
             name = it["org"].split("(")[0].strip() if it else p.stem
             out.append((f"{folder}:{p.stem}:{int(p.stat().st_mtime)}", "normal", f"Filon · {label} : {name}",
                         it["title"] if it else ""))
+    for url, f in (found or {}).items():
+        if f.get("etat") == "nouvelle":
+            out.append((f"entreprise:{url}", "normal", f"Filon · offre repérée chez {f.get('entreprise', '')}",
+                        f"{f.get('titre', '')}\n{f.get('lieu') or 'lieu non indiqué'} · à regarder dans Veille, « Entreprises suivies »"))
     return [a for a in out if a[0] not in seen]
 
 
@@ -104,7 +109,8 @@ def main() -> int:
     seen = data.get("vus", {})
     items = server.items_now(server.reglages.load(), server.load_suivi())
     online = server.load_json(server.EN_LIGNE, {}).get("offres", {})
-    todo = pending_alerts(items, seen, online)
+    found = server.load_json(server.entreprises.ENTREPRISES, {}).get("trouvees", {})
+    todo = pending_alerts(items, seen, online, found)
     today = date.today().isoformat()
     sent = 0
     for key, urgency, title, body in todo:

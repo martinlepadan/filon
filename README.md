@@ -18,17 +18,24 @@ Filon aide à chercher un stage sans s'y noyer. C'est une petite application loc
 |---|---|
 | ![Le tri : une offre à la fois, non, oui ou coup de cœur](docs/captures/tri.png) | ![Comparer trois offres côte à côte](docs/captures/comparer.png) |
 | **Le tri** : une offre à la fois, avec sa fiche complète. | **Comparer** jusqu'à trois offres, reste après loyer compris. |
-| ![Questions au recruteur, doublon signalé et kit de candidature](docs/captures/questions.png) | ![Statistiques : ce que demandent les offres et ce que le tri a appris](docs/captures/statistiques.png) |
-| **Les questions au recruteur**, les doublons et le kit de candidature. | **Ce que demandent les offres**, outil par outil, et ce que le tri a appris. |
+| ![Questions au recruteur, offre republiée et kit de candidature relu par Filon](docs/captures/questions.png) | ![Statistiques : ce qui obtient des réponses et ce que demandent les offres](docs/captures/statistiques.png) |
+| **Les questions au recruteur**, les doublons, et le kit relu par Filon. | **Ce qui obtient des réponses**, et ce que demandent les offres, outil par outil. |
+| ![Entretiens : la banque de questions et l'entraînement chronométré](docs/captures/entretiens.png) | ![Les entreprises suivies et les offres qu'elles viennent de publier](docs/captures/entreprises.png) |
+| **Entretiens** : les questions posées, prévues et classiques, et l'entraînement. | **Les entreprises suivies**, lues sans IA par les API de leurs sites carrière. |
 
 - **Tableau des candidatures.** Les étapes sont Nouveau, À faire, Envoyé, Relancé, En discussion, Clos. Un agenda montre les relances et les dates limites. Il existe trois affichages : colonnes, tableau, par entreprise.
 - **Fiches complètes.** Pour chaque offre : missions, profil demandé, outils, rémunération, durée, niveau, points bloquants, note éthique (✅ ⚠ ⛔). Pas besoin d'ouvrir l'annonce.
 - **Le tri.** Les nouvelles offres passent une par une : non, oui ou coup de cœur. Un « non » demande pourquoi (sujet, durée, rémunération, éthique…). Filon en tire tes goûts et affiche une affinité pour chaque offre. Il n'écarte rien de lui-même.
 - **Les questions au recruteur.** Si une offre dure plus longtemps que ta période, commence trop tôt ou ne dit pas combien elle paie, Filon prépare un message à copier. Il note ensuite la réponse : la durée acceptée lève le point bloquant, le montant donné remplace « inconnue ».
 - **Kits et préparations, sur demande.** Le kit de candidature explique pourquoi toi, ce qu'il faut adapter dans le CV et comment répondre aux points bloquants. La préparation d'entretien tient compte de ce qui a coincé lors des entretiens précédents (journal « Après l'entretien »).
-- **Comparer** deux ou trois offres côte à côte. Filon indique aussi **le reste après loyer**, si tu as indiqué tes loyers, et repère **les doublons** (la même offre publiée sur deux sites).
+- **Relus avant usage.** Filon relit chaque brouillon, kit et préparation, sans IA. Il signale un outil absent de ton CV, un chiffre qu'on ne trouve ni dans ton CV, ni dans ton profil, ni dans l'annonce, et les passages entre crochets à compléter. Une IA invente parfois un résultat : c'est là qu'on le voit.
+- **Entretiens.** Une banque de questions réunit celles qu'on t'a vraiment posées, celles que prévoient les préparations, des classiques et les tiennes. Tu t'entraînes une question à la fois, deux minutes chrono, puis tu notes si elle est prête. La préparation suivante reprend celles à retravailler.
+- **Ce qui obtient des réponses.** Les statistiques comparent les réponses reçues selon la note de la veille, l'affinité du tri, le type de structure et le site de l'annonce, avec le délai de réponse médian. Tu vois si la note prédit vraiment quelque chose.
+- **Comparer** deux ou trois offres côte à côte. Filon indique aussi **le reste après loyer**, si tu as indiqué tes loyers, et repère **les doublons** (la même offre publiée sur deux sites) et **les offres republiées** ou en ligne depuis plus de deux mois, parfois déjà pourvues.
+- **Ajouter une offre depuis ton navigateur.** Le favori « ＋ Filon » (dans « Ajouter une offre ») remplit le formulaire depuis la page de l'annonce et garde son texte. Le texte reste lisible si l'annonce est retirée, et la veille s'en sert pour écrire la fiche.
+- **Suivre des entreprises sans IA.** Pour une entreprise qui publie ses offres sur Ashby, Greenhouse, Lever, Workable ou SmartRecruiters, Filon lit directement leur liste et garde celles qui te correspondent. Ça ne consomme rien de ton accès à Claude.
 - **Vérifier que les annonces sont en ligne**, grâce aux API publiques des sites carrière Ashby, Greenhouse et Lever.
-- **Notifications de bureau** pour une offre notée 4 ou 5, une date limite proche ou un kit prêt. Le bouton « Ouvrir » mène à la fiche.
+- **Notifications de bureau** pour une offre notée 4 ou 5, une date limite proche, un kit prêt ou une offre repérée chez une entreprise suivie. Le bouton « Ouvrir » mène à la fiche.
 - **Ctrl+K** pour aller à une offre ou lancer une commande. `/` cherche, `j` et `k` passent à la fiche suivante, `1` à `6` changent l'étape.
 
 ## Installation

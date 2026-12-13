@@ -47,8 +47,10 @@ function prepSectionsHTML(item) {
       <section class="panel-section prep">
         <h3>${d.title}</h3>
         ${prepStatusHTML(k, item)}
+        <div id="prep-check-${k}"></div>
         <div class="prep-doc prose" id="prep-doc-${k}" hidden></div>
         ${k === "kit" ? kitChecklistHTML(item) : interviewChecklistHTML(item)}
+        ${k === "entretien" && bankForOffer(item.id).length ? `<button class="btn small" type="button" data-bank-for="${item.id}">S’entraîner sur ses ${plural(bankForOffer(item.id).length, "question", "questions")}</button>` : ""}
       </section>`).join("");
 }
 
@@ -216,16 +218,27 @@ function lessonsHTML(item) {
   return `<ul class="tri-list">${all.slice(0, 4).map(({ o, j }) => `<li>${esc(j.coince)} <span class="muted">(${esc(orgShort(o))})</span></li>`).join("")}</ul>`;
 }
 
+/** What Filon found to reread in a document the veille wrote (controle.py), or "". */
+function controleHTML(c) {
+  if (!c || !(c.outils?.length || c.chiffres?.length || c.a_completer?.length)) return "";
+  const li = [];
+  if (c.outils?.length) li.push(`<li><strong>${c.outils.length > 1 ? "Outils absents" : "Outil absent"} de ton CV et de ton profil :</strong> ${esc(c.outils.join(", "))}. Vérifie que le texte ne te ${c.outils.length > 1 ? "les" : "l’"}attribue pas.</li>`);
+  if (c.chiffres?.length) li.push(`<li><strong>${c.chiffres.length > 1 ? "Chiffres introuvables" : "Chiffre introuvable"}</strong> dans ton CV, ton profil, l’annonce ou ton journal : ${esc(c.chiffres.join(", "))}. Garde-${c.chiffres.length > 1 ? "les" : "le"} seulement s’${c.chiffres.length > 1 ? "ils sont exacts" : "il est exact"}.</li>`);
+  if (c.a_completer?.length) li.push(`<li><strong>À compléter :</strong> ${c.a_completer.map((x) => `[${esc(x)}]`).join(", ")}.</li>`);
+  return `<div class="check-note" role="note"><p>À relire avant de t’en servir</p><ul>${li.join("")}</ul></div>`;
+}
+
 /** Load the documents the veille wrote into the open panel. */
 async function loadPrepDocs(item) {
   for (const kind of Object.keys(DOC_KINDS)) {
     const slot = $(`#prep-doc-${kind}`);
     if (!slot || !docDate(kind, item.id)) continue;
     try {
-      const { text } = await api(`/api/doc/${kind}/${item.id}`);
+      const { text, controle } = await api(`/api/doc/${kind}/${item.id}`);
       if (state.openId !== item.id || !text) continue;
       slot.innerHTML = markdown(text);
       slot.hidden = false;
+      $(`#prep-check-${kind}`).innerHTML = controleHTML(controle);
     } catch { /* the checklist below still helps */ }
   }
 }
@@ -328,6 +341,8 @@ function setupPrep() {
     const ask = e.target.closest("[data-prep-ask]"), cancel = e.target.closest("[data-prep-cancel]");
     const gone = e.target.closest("[data-close-gone]");
     if (gone) return moveTo(gone.dataset.closeGone, "clos", { reason: "annonce retirée" });
+    const bankFor = e.target.closest("[data-bank-for]");
+    if (bankFor) return openBankFor(bankFor.dataset.bankFor);
     const qb = e.target.closest("[data-q]");
     if (qb && id) return setQuestion(id, qb.dataset.q, qb.dataset.qEtat ? { etat: qb.dataset.qEtat, date: todayISO() } : null);
     if (e.target.closest("#q-copy")) {

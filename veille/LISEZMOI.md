@@ -7,6 +7,8 @@ La veille est la partie de Filon qui cherche les offres. Ce n'est pas un program
 
 Tout ce que la personne cherche vient de ses données : `donnees/reglages.json` (la configuration faite au premier lancement de Filon), `donnees/profil.md` (le profil en texte libre, modifiable dans l'app) et `donnees/cv/cv.txt` (le texte du CV, s'il a été donné). À son premier passage, la veille complète crée `donnees/sources.md` si le fichier n'existe pas : relis-le et corrige-le ensuite.
 
+Deux scripts de l'app travaillent sans IA et la veille s'en sert : `app/entreprises.py` lit les offres des entreprises suivies par les API publiques de leurs sites carrière, et `app/controle.py` relit les brouillons, kits et préparations pour signaler un outil ou un chiffre qui ne vient ni du CV ni du profil.
+
 ## Ce qu'il faut
 
 - Claude Code (l'application de bureau, ou Claude Code en ligne de commande pour un lancement à la main).

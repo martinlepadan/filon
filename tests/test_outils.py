@@ -112,4 +112,4 @@ class Demo(unittest.TestCase):
             code = ("import server, json; s = server.state(); "
                     "print(len(s['items']), len(s['fiches']), s['periode'])")
             out = subprocess.run([sys.executable, "-c", code], env=env, cwd=script.parent, capture_output=True, text=True)
-            self.assertEqual(out.stdout.strip(), "12 8 4 mois, de mai à août 2027")
+            self.assertEqual(out.stdout.strip(), "13 8 4 mois, de mai à août 2027")

@@ -103,19 +103,26 @@ def save_text(t: str) -> None:
     TEXT.write_text(tidy(t) if t.strip() else "", encoding="utf-8")
 
 
-def skills_in(t: str, canon: list[tuple[str, str]]) -> list[str]:
-    """Tools of the stats view (server.CANON) that the CV names. Ambiguous one-letter names are left out."""
+def skills_found(t: str, canon: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """[(tool of the stats view (server.CANON), the word as written)]. Ambiguous one-letter names are left out."""
     if not t:
         return []
     out = []
     for name, pat in canon:
         if name in ("R", "C, C++", "Agents LLM", "Cloud", "Optimisation", "Statistiques", "Audio, signal"):
             continue
-        free = pat.replace("^", r"\b").replace("$", r"\b")
-        if re.search(free, t, re.I):
-            out.append(name)
-    if re.search(r"(?<![\w+])C\+\+", t):
-        out.append("C, C++")
+        m = re.search(pat.replace("^", r"\b").replace("$", r"\b"), t, re.I)
+        if m:
+            word = re.search(r"[\w+#.-]*" + re.escape(m[0]) + r"[\w+#-]*", t, re.I)
+            out.append((name, word[0] if word else m[0]))
+    m = re.search(r"(?<![\w+])C\+\+", t)
+    if m:
+        out.append(("C, C++", m[0]))
     if re.search(r"\bR\b(?! ?&)", t) and re.search(r"\b(RStudio|tidyverse|ggplot|langage R|R,|, R\b)", t):
-        out.append("R")
+        out.append(("R", "R"))
     return out
+
+
+def skills_in(t: str, canon: list[tuple[str, str]]) -> list[str]:
+    """Tools of the stats view (server.CANON) that the CV names."""
+    return [name for name, _ in skills_found(t, canon)]

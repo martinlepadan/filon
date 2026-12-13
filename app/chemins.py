@@ -12,11 +12,13 @@ Nothing personal is ever written inside app/.
   brouillons/<id>.md         drafts, written by the veille, edited in the app
   kits/<id>.md               application kits, written by the veille on request
   entretiens/<id>.md         interview preparations, written by the veille on request
+  annonces/<id>.txt          the text of an ad as it was read (captured from the browser or pasted), kept if it goes offline
   digests/*.md               veille reports
   gouts.json                 swipes of the sorting pile
   etiquettes.json            tags of each offer, written by the veille
   fiches.json                full summary of each offer, written by the veille
   en_ligne.json              is each offer still online, written by verifier.py
+  entreprises.json           companies followed through their public job APIs, and what entreprises.py found there
   alertes.json               desktop notifications already sent
   journal_veille.json        when the veille ran and how it went, written by journal.py
   sauvegardes/<date>/        daily copies of all of the above, made by sauvegarde.py
@@ -45,6 +47,9 @@ GOUTS = DATA / "gouts.json"
 ETIQUETTES = DATA / "etiquettes.json"
 FICHES = DATA / "fiches.json"
 EN_LIGNE = DATA / "en_ligne.json"
+ENTREPRISES = DATA / "entreprises.json"
+ANNONCES = DATA / "annonces"
+SOURCES = DATA / "sources.md"
 ALERTES = DATA / "alertes.json"
 JOURNAL = DATA / "journal_veille.json"
 SAUVEGARDES = DATA / "sauvegardes"

@@ -26,16 +26,20 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import affinite  # noqa: E402
 from affinite import load_json, write_json  # noqa: E402,F401  (alerte.py uses them from here)
 
+import banque  # noqa: E402
+import controle  # noqa: E402
 import cv  # noqa: E402
+import entreprises  # noqa: E402
 import reglages  # noqa: E402
 import sauvegarde  # noqa: E402
-from chemins import (CONTACTS, CV_DIR, DATA, DIGESTS, DOC_DIRS, DRAFTS, EN_LIGNE, FICHES, JOURNAL,  # noqa: E402
-                     OFFRES, OFFRES_HEADER, PIECES, PROFIL, REPO, STATIC, SUIVI, ensure_data)
+from chemins import (ANNONCES, CONTACTS, CV_DIR, DATA, DIGESTS, DOC_DIRS, DRAFTS, EN_LIGNE, FICHES,  # noqa: E402
+                     JOURNAL, OFFRES, OFFRES_HEADER, PIECES, PROFIL, REPO, STATIC, SUIVI, ensure_data)
 
 PORT = int(os.environ.get("VEILLE_PORT", "8787"))
 
 LOCK = threading.Lock()          # every read-modify-write of the data files
 VERIFY_LOCK = threading.Lock()   # one online check at a time
+WATCH_LOCK = threading.Lock()    # one reading of the followed companies at a time
 
 ID_RE = re.compile(r"[oc]-[a-z0-9-]+")
 STATUSES = ["nouveau", "a_faire", "envoye", "relance", "discussion", "clos"]
@@ -258,17 +262,44 @@ def find_duplicates(items: list[dict]) -> None:
                 b["doublons"].append(a["id"])
 
 
+_ALSO = re.compile(r"Aussi publiée sur ([^()]+?) \((\d{4}-\d{2}-\d{2})\)")
+REPOST_DAYS = 21
+
+
+def site_of(url: str) -> str:
+    host = urlparse(url or "").hostname or ""
+    return re.sub(r"^(www|jobs|careers|apply|boards|job-boards)\.", "", host)
+
+
+def reposts(items: list[dict], notes: dict[str, str]) -> None:
+    """When an offer was first seen, and whether it came back weeks later (a repost: the post may be hard
+    to fill, or already filled and left online). Sightings: its own date_vue, its duplicates', and the
+    « Aussi publiée sur <site> (<date>) » notes the veille writes."""
+    offers = {i["id"]: i for i in items if i["kind"] == "offre"}
+    for i in offers.values():
+        seen = [(i["seen"], site_of(i["url"]))] + [(offers[d]["seen"], site_of(offers[d]["url"])) for d in i["doublons"]]
+        seen += [(m[2], m[1].strip()) for m in _ALSO.finditer(notes.get(i["id"], ""))]
+        days = sorted({d for d, _ in seen if parse_date(d)})
+        i["premiereVue"] = days[0] if days else None
+        i["republiee"] = None
+        if len(days) >= 2 and (date.fromisoformat(days[-1]) - date.fromisoformat(days[0])).days >= REPOST_DAYS:
+            i["republiee"] = {"premiere": days[0], "derniere": days[-1], "fois": len(days),
+                              "sites": sorted({s for _, s in seen if s})}
+
+
 def build_items(fiches: dict, settings: dict | None = None) -> list[dict]:
     settings = settings or reglages.load()
     rules = reglages.rules(settings)
     items: list[dict] = []
     drafts = {p.stem for p in DRAFTS.glob("*.md")} if DRAFTS.exists() else set()
     _, offres = read_csv(OFFRES)
+    all_notes: dict[str, str] = {}
     for r in offres:
         if not (r.get("id") or "").strip().isdigit():
             continue      # the card id goes into HTML attributes and URLs: digits only, like the veille writes them
         oid = row_id("offre", r)
         notes = r.get("notes", "") or ""
+        all_notes[oid] = notes
         fiche = fiches.get(oid, {})
         ethics, remarks = split_notes(notes)
         lo, hi = parse_pay(fiche.get("remuneration"), notes)
@@ -321,6 +352,7 @@ def build_items(fiches: dict, settings: dict | None = None) -> list[dict]:
         it["status"] = status_of(it["csvStatus"])
         it["hasDraft"] = it["id"] in drafts
     find_duplicates(items)
+    reposts(items, all_notes)
     return items
 
 
@@ -436,6 +468,45 @@ def resolve_piece(rel: str, settings: dict) -> Path | None:
     return None
 
 
+def doc_sources(item_id: str) -> tuple[str, set[str]]:
+    """What a document about this card may rightly draw from: the CV, the profile, the settings, the ad
+    (row, fiche, kept text), the recruiter's answers and every interview journal. And the tools known:
+    those of the CV and the profile, and the ones marked « acquis » in the stats view."""
+    suivi = load_suivi()
+    kind, path = ("offre", OFFRES) if item_id.startswith("o-") else ("contact", CONTACTS)
+    row = next((r for r in read_csv(path)[1] if row_id(kind, r) == item_id), {})
+    ad = ANNONCES / f"{item_id}.txt"
+    own = cv.text() + "\n" + (PROFIL.read_text(encoding="utf-8") if PROFIL.exists() else "")
+    journals = [j for e in suivi["items"].values() for j in e.get("journal", []) or []]
+    parts = [own, json.dumps(reglages.load(), ensure_ascii=False), " ".join(str(v) for v in row.values()),
+             json.dumps(load_fiches().get(item_id, {}), ensure_ascii=False), ad.read_text(encoding="utf-8") if ad.exists() else "",
+             json.dumps(suivi["items"].get(item_id, {}).get("questions", {})), json.dumps(journals, ensure_ascii=False)]
+    tools = set(cv.skills_in(own + "\n" + json.dumps(journals, ensure_ascii=False), CANON))
+    tools |= {name for name, etat in suivi["skills"].items() if etat == "ok"}
+    return "\n".join(parts), tools
+
+
+def check_document(text: str, kind: str, item_id: str) -> dict:
+    sources, tools = doc_sources(item_id)
+    return controle.check(text, kind, sources, tools, CANON)
+
+
+def annonces() -> dict:
+    """{"o-12": "2026-12-11T09:12:03"}: ads whose text is kept, and since when."""
+    return {p.stem: datetime.fromtimestamp(p.stat().st_mtime).isoformat(timespec="seconds")
+            for p in ANNONCES.glob("*.txt")} if ANNONCES.exists() else {}
+
+
+def save_annonce(item_id: str, text: str) -> None:
+    ANNONCES.mkdir(exist_ok=True)
+    (ANNONCES / f"{item_id}.txt").write_text(text.strip() + "\n", encoding="utf-8")
+
+
+def watch_state() -> dict:
+    data = entreprises.load()
+    return {**data, "suivies": entreprises.followed(data), "sites": entreprises.ATS_LABEL}
+
+
 def docs() -> dict:
     """{"kit": {"o-17": "2026-12-11T09:12:03"}, "entretien": {...}}: documents the veille has written, and when."""
     return {kind: {p.stem: datetime.fromtimestamp(p.stat().st_mtime).isoformat(timespec="seconds") for p in folder.glob("*.md")}
@@ -468,6 +539,9 @@ def state() -> dict:
         "besoins": besoins(items, fiches, reglages.rules(settings)),
         "online": load_json(EN_LIGNE, {"offres": {}}),
         "docs": docs(),
+        "annonces": annonces(),
+        "banque": banque.build(suivi, items, DOC_DIRS["entretien"]),
+        "entreprises": watch_state(),
         "reglages": settings,
         "periode": reglages.period_label(settings),
         "cv": cv.info(),
@@ -556,6 +630,10 @@ def question_ok(kind: str, v) -> bool:
     return m is None or (kind == "paie" and isinstance(m, int) and not isinstance(m, bool) and 0 <= m <= 20000)
 
 
+# the last sentence of the notes of an offer added in the app: the veille looks for them to write the fiche
+ORIGINS = {None: "Ajoutée à la main.", "capture": "Ajoutée depuis le navigateur.", "entreprises": "Repérée chez une entreprise suivie."}
+
+
 def add_offer(body: dict) -> tuple[str | None, str | None]:
     """« Ajouter une offre » by hand -> (new id, None) or (None, error). Same row format as the veille's."""
     def txt(k, n=300):
@@ -575,11 +653,20 @@ def add_offer(body: dict) -> tuple[str | None, str | None]:
     header = header or OFFRES_HEADER
     new = max([int(r["id"]) for r in rows if (r.get("id") or "").strip().isdigit()] + [0]) + 1
     pay = txt("remuneration", 120)
-    notes = " ".join(x for x in (f"Rémunération : {pay}." if pay else "", txt("notes", 2000), "Ajoutée à la main.") if x)
+    origin = ORIGINS.get(body.get("origine"), ORIGINS[None])
+    notes = " ".join(x for x in (f"Rémunération : {pay}." if pay else "", txt("notes", 2000), origin) if x)
     rows.append({"id": str(new), "date_vue": date.today().isoformat(), "structure": org, "intitule": title,
                  "lieu": txt("lieu", 120), "duree": txt("duree", 120), "date_limite": txt("date_limite", 60), "url": url,
                  "note": note, "statut": "nouvelle", "projet_a_mettre_en_avant": "", "notes": notes})
     write_csv(OFFRES, header, rows)
+    ad = body.get("texte_annonce")
+    if isinstance(ad, str) and ad.strip():
+        save_annonce(f"o-{new}", ad[:200_000])
+    if url:                           # found at a followed company: it is in the board now
+        data = entreprises.load()
+        if url in data["trouvees"]:
+            data["trouvees"][url]["etat"] = "ajoutee"
+            write_json(entreprises.ENTREPRISES, data)
     return f"o-{new}", None
 
 
@@ -650,6 +737,16 @@ class Handler(BaseHTTPRequestHandler):
                 p = safe_path(folder, m[2])
             except ValueError:
                 return self.send_json({"error": "id invalide"}, 400)
+            text = p.read_text(encoding="utf-8") if p.exists() else None
+            kind = "brouillon" if m[1] == "draft" else m[1].split("/")[1]
+            with LOCK:
+                check = check_document(text, kind, m[2]) if text else None
+            return self.send_json({"text": text, "controle": check})
+        m = re.fullmatch(r"/api/annonce/([^/]+)", path)
+        if m:
+            if not ID_RE.fullmatch(m[1]):
+                return self.send_json({"error": "id invalide"}, 400)
+            p = ANNONCES / f"{m[1]}.txt"
             return self.send_json({"text": p.read_text(encoding="utf-8") if p.exists() else None})
         if path == "/api/profil":
             return self.send_json({"text": PROFIL.read_text(encoding="utf-8") if PROFIL.exists() else ""})
@@ -680,11 +777,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"error": "JSON invalide"}, 400)
         if path == "/api/verifier":       # slow (network): outside the data lock
             return self.post_verifier()
+        if path == "/api/entreprises/verifier":
+            return self.post_watch()
         routes = {
             "/api/visit": self.post_visit, "/api/item/": self.post_item, "/api/swipe/": self.post_swipe,
             "/api/draft/": self.post_draft, "/api/profil": self.post_profil, "/api/open": self.post_open,
             "/api/skill": self.post_skill, "/api/reglages": self.post_reglages, "/api/cv-texte": self.post_cv_text,
-            "/api/offre": self.post_offre,
+            "/api/offre": self.post_offre, "/api/annonce/": self.post_annonce, "/api/banque": self.post_banque,
+            "/api/entreprises": self.post_entreprises,
         }
         for prefix, handler in routes.items():
             if path == prefix or (prefix.endswith("/") and path.startswith(prefix)):
@@ -799,7 +899,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"error": "brouillon invalide"}, 400)
         DRAFTS.mkdir(exist_ok=True)
         p.write_text(text, encoding="utf-8")
-        return self.send_json({"ok": True})
+        return self.send_json({"ok": True, "controle": check_document(text, "brouillon", item_id) if text.strip() else None})
 
     def post_profil(self, _, body):
         text = body.get("text")
@@ -876,6 +976,57 @@ class Handler(BaseHTTPRequestHandler):
         if error:
             return self.send_json({"error": error}, 400)
         return self.send_json({"id": new_id, **board_state()})
+
+    def post_annonce(self, item_id, body):
+        text = body.get("texte")
+        if not ID_RE.fullmatch(item_id) or current_status(item_id) is None:
+            return self.send_json({"error": "fiche introuvable"}, 404)
+        if not isinstance(text, str) or not text.strip() or len(text) > 200_000:
+            return self.send_json({"error": "texte invalide"}, 400)
+        save_annonce(item_id, text)
+        return self.send_json({"annonces": annonces()})
+
+    def post_banque(self, _, body):
+        error = banque.patch_error(body)
+        if error:
+            return self.send_json({"error": error}, 400)
+        suivi = load_suivi()
+        banque.apply(suivi, body, date.today().isoformat())
+        write_json(SUIVI, suivi)
+        items = items_now(reglages.load(), suivi)
+        return self.send_json({"banque": banque.build(suivi, items, DOC_DIRS["entretien"]), "suivi": suivi})
+
+    def post_entreprises(self, _, body):
+        data = entreprises.load()
+        today = date.today().isoformat()
+        if "ajouter" in body:
+            found = entreprises.detect(body["ajouter"]) if isinstance(body["ajouter"], str) else None
+            if not found:
+                return self.send_json({"error": "adresse non reconnue : il faut une page carrière Ashby, Greenhouse, Lever, "
+                                                "Workable ou SmartRecruiters"}, 400)
+            name = body.get("nom") if isinstance(body.get("nom"), str) and body["nom"].strip() else found[1]
+            if all((c["ats"], c["slug"].lower()) != (found[0], found[1].lower()) for c in data["entreprises"]):
+                data["entreprises"].append({"nom": " ".join(name.split())[:80], "ats": found[0], "slug": found[1], "ajoutee_le": today})
+        elif "retirer" in body:
+            data["entreprises"] = [c for c in data["entreprises"] if f"{c['ats']}:{c['slug'].lower()}" != body["retirer"]]
+        elif "trouvee" in body:
+            f = data["trouvees"].get(body["trouvee"]) if isinstance(body["trouvee"], str) else None
+            if not f or body.get("etat") not in ("nouvelle", "ignoree"):
+                return self.send_json({"error": "offre introuvable"}, 400)
+            f["etat"] = body["etat"]
+        else:
+            return self.send_json({"error": "requête vide"}, 400)
+        write_json(entreprises.ENTREPRISES, data)
+        return self.send_json({"entreprises": watch_state()})
+
+    def post_watch(self):
+        if not WATCH_LOCK.acquire(blocking=False):
+            return self.send_json({"error": "une vérification est déjà en cours"}, 409)
+        try:
+            entreprises.run(lock=LOCK)
+        finally:
+            WATCH_LOCK.release()
+        return self.send_json({"entreprises": watch_state()})
 
     def post_verifier(self):
         import verifier

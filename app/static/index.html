@@ -23,6 +23,7 @@
     </div>
     <nav class="tabs" aria-label="Vues">
       <button class="tab" data-view="board" aria-current="page">Candidatures</button>
+      <button class="tab" data-view="entretiens">Entretiens</button>
       <button class="tab" data-view="digests">Veille <span class="tab-dot" id="digest-dot" hidden></span></button>
       <button class="tab" data-view="stats">Statistiques</button>
       <button class="tab" data-view="profil">Profil</button>
@@ -92,10 +93,53 @@
           <h1 class="section-title" id="digests-title">Résumés de veille</h1>
           <p class="hint" id="veille-hint"></p>
           <div class="online-status" id="online-status" aria-live="polite"></div>
+          <div class="watch-status" id="watch-status" aria-live="polite"></div>
           <div id="veille-runs"></div>
           <ol class="digest-list" id="digest-list"></ol>
         </div>
         <article class="prose" id="digest-body" tabindex="-1"></article>
+      </div>
+    </section>
+
+    <!-- ===== Interviews: question bank and practice ===== -->
+    <section class="view" id="view-entretiens" hidden aria-labelledby="ent-title">
+      <div class="split">
+        <div class="split-aside">
+          <h1 class="section-title" id="ent-title">Entretiens</h1>
+          <p class="hint">Les questions qu’on t’a vraiment posées, celles que prévoient les préparations de la veille, les classiques et les tiennes.</p>
+          <div id="ent-next"></div>
+          <div class="ent-filters">
+            <label class="sort"><span>Afficher</span>
+              <select id="ent-etat">
+                <option value="all">toutes les questions</option>
+                <option value="todo">pas encore travaillées</option>
+                <option value="revoir">à retravailler</option>
+                <option value="prete">prêtes</option>
+              </select>
+            </label>
+            <label class="sort"><span>Venant de</span>
+              <select id="ent-source">
+                <option value="all">partout</option>
+                <option value="journal">entretiens passés</option>
+                <option value="preparation">préparations</option>
+                <option value="classique">classiques</option>
+                <option value="perso">les miennes</option>
+              </select>
+            </label>
+            <p class="ent-offer" id="ent-offer" hidden></p>
+          </div>
+          <button class="btn primary" type="button" id="ent-train">S’entraîner</button>
+          <p class="hint">Une question à la fois, deux minutes pour répondre à voix haute, puis tu notes si elle est prête. Les préparations d’entretien reprennent celles à retravailler.</p>
+        </div>
+        <div class="ent-main">
+          <div class="ent-practice" id="ent-practice" hidden></div>
+          <form class="row add-row ent-add" id="ent-add">
+            <label class="visually-hidden" for="ent-add-text">Ajouter une question</label>
+            <input type="text" id="ent-add-text" maxlength="500" placeholder="Ajouter une question à préparer…">
+            <button class="btn small" type="submit">Ajouter</button>
+          </form>
+          <ul class="ent-list" id="ent-list"></ul>
+        </div>
       </div>
     </section>
 
@@ -205,10 +249,22 @@
       <label class="field"><span class="field-label">Lien de l’annonce</span><input name="url" type="url" placeholder="https://…"></label>
       <label class="field"><span class="field-label">Note de 1 à 5 (facultatif)</span><select name="note"><option value="">—</option><option>5</option><option>4</option><option>3</option><option>2</option><option>1</option></select></label>
       <label class="field"><span class="field-label">Notes</span><textarea name="notes" rows="3"></textarea></label>
+      <details class="offer-ad" id="offer-ad">
+        <summary>Texte de l’annonce <span class="hint" id="offer-ad-state">(facultatif)</span></summary>
+        <label class="field"><span class="visually-hidden">Texte de l’annonce</span>
+          <textarea name="texte_annonce" id="offer-ad-text" rows="6" maxlength="200000" placeholder="Colle ici le texte de l’annonce : Filon le garde, même si l’annonce disparaît, et la veille s’en sert pour écrire la fiche complète."></textarea></label>
+      </details>
+      <input type="hidden" name="origine" id="offer-origin">
+      <div class="offer-known" id="offer-known" hidden></div>
       <p class="form-error" id="offer-error" role="alert"></p>
       <div class="dialog-actions">
         <button class="btn" value="cancel" formnovalidate>Annuler</button>
         <button class="btn primary" value="ok">Ajouter</button>
+      </div>
+      <div class="bookmarklet">
+        <p><strong>Depuis ton navigateur.</strong> Glisse ce bouton dans ta barre de favoris, puis clique dessus sur une page d’annonce : Filon s’ouvre avec ce formulaire déjà rempli et le texte de l’annonce.</p>
+        <div class="row"><a class="btn small" id="bookmarklet" href="#">＋ Filon</a>
+          <button class="btn ghost small" type="button" id="bookmarklet-copy">Copier le code du favori</button></div>
       </div>
     </form>
   </dialog>
@@ -227,5 +283,7 @@
   <script src="/prep.js"></script>
   <script src="/outils.js"></script>
   <script src="/setup.js"></script>
+  <script src="/entretiens.js"></script>
+  <script src="/capture.js"></script>
 </body>
 </html>

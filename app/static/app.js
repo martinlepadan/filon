@@ -15,7 +15,7 @@ const COLUMNS = [
 const COLUMN_BY_ID = Object.fromEntries(COLUMNS.map((c) => [c.id, c]));
 const FOLLOW_UP_DAYS = 10;
 const AGENDA_DAYS = 7;
-const VIEWS = ["board", "digests", "stats", "profil", "setup"];
+const VIEWS = ["board", "entretiens", "digests", "stats", "profil", "setup"];
 
 const state = {
   data: null,          // server state
@@ -31,6 +31,7 @@ const state = {
   openId: null,
   view: "board",
   digest: null,
+  watchOpen: false,    // Veille view: the followed companies instead of a digest
 };
 
 /* ---------- utils ---------- */
@@ -272,7 +273,7 @@ function cardHTML(item) {
         ${kindHTML(item)}
         ${scoreHTML(item) ? SEP + scoreHTML(item) : ""}
         ${affinityHTML(item)}${onlineHTML(item)}
-        ${item.doublons?.length ? `${SEP}<span class="dup-pill" title="Même offre vue ailleurs ? ${esc(item.doublons.join(", "))}">doublon ?</span>` : ""}
+        ${item.doublons?.length ? `${SEP}<span class="dup-pill" title="Même offre vue ailleurs ? ${esc(item.doublons.join(", "))}">doublon ?</span>` : ""}${repostPillHTML(item)}
         ${links ? `<span class="links-pill" title="${plural(links, "fiche liée", "fiches liées")} (même structure)">${icons.link}${links}<span class="visually-hidden"> fiches liées</span></span>` : ""}
       </div>
       <div class="card-meta">${where.join(SEP)}</div>
@@ -583,6 +584,7 @@ function renderPanel() {
     fact("Note", item.score != null ? `${pipsHTML(item.score)} <span class="linked-sub">${item.score} sur 5</span>` : "");
     fact("Affinité", affinityFact(item));
     fact("Reste après loyer", restHTML(item));
+    fact("Ancienneté", ageFactHTML(item));
     if (item.ethics) fact("Éthique", `${item.ethics.mark} ${esc(item.ethics.text)}`);
     fact("À mettre en avant", esc(item.project));
   } else {
@@ -667,6 +669,7 @@ function renderPanel() {
     </section>
 
     ${journalSectionHTML(item)}
+    ${adSectionHTML(item)}
 
     <details class="panel-section" ${nHist ? "open" : ""}>
       <summary>Historique <span class="count">${nHist || ""}</span></summary>
@@ -701,11 +704,12 @@ function renderPanel() {
   bindPanel(item);
   loadDraft(item);
   loadPrepDocs(item);
+  loadAdText(item);
 }
 
 async function loadDraft(item) {
-  let text = null;
-  try { text = (await api(`/api/draft/${item.id}`)).text; } catch { /* shown as empty */ }
+  let text = null, check = null;
+  try { ({ text, controle: check } = await api(`/api/draft/${item.id}`)); } catch { /* shown as empty */ }
   if (state.openId !== item.id) return;
   const slot = $("#draft-slot");
   if (text == null) {
@@ -714,17 +718,23 @@ async function loadDraft(item) {
     $("#draft-create").addEventListener("click", () => { renderDraftEditor(item, ""); $("#draft").focus(); });
     return;
   }
-  renderDraftEditor(item, text);
+  renderDraftEditor(item, text, check);
 }
 
-function renderDraftEditor(item, text) {
+function renderDraftEditor(item, text, check = null) {
   $("#draft-slot").innerHTML = `
+    <div id="draft-check">${controleHTML(check)}</div>
     <label class="visually-hidden" for="draft">Brouillon</label>
     <textarea class="draft" id="draft">${esc(text)}</textarea>
     <div class="row add-row"><button class="btn small" id="draft-copy" type="button">${icons.copy} Copier le brouillon</button></div>`;
   const ta = $("#draft");
   const save = debounce(async () => {
-    try { await api(`/api/draft/${item.id}`, { text: ta.value }); $("#draft-state").textContent = "Enregistré"; item.hasDraft = true; }
+    try {
+      const res = await api(`/api/draft/${item.id}`, { text: ta.value });
+      $("#draft-state").textContent = "Enregistré";
+      item.hasDraft = true;
+      if (state.openId === item.id) $("#draft-check").innerHTML = controleHTML(res.controle);
+    }
     catch (err) { $("#draft-state").textContent = `Échec : ${err.message}`; }
   }, 600);
   ta.addEventListener("input", () => { $("#draft-state").textContent = "Enregistrement…"; save(); });
@@ -921,14 +931,17 @@ function renderDigestList() {
 }
 async function showDigest(name) {
   state.digest = name;
+  state.watchOpen = false;
+  renderWatchStatus();
   renderDigestList();
   const body = $("#digest-body");
   try {
     const res = await fetch(`/api/digest/${encodeURIComponent(name)}`);
     if (!res.ok) throw new Error();
-    body.innerHTML = markdown(await res.text());
+    const text = await res.text();
+    if (state.digest === name) body.innerHTML = markdown(text);       // another digest, or the companies, may have been opened since
   } catch {
-    body.innerHTML = "<p>Impossible de lire ce résumé. Vérifie que Filon tourne toujours.</p>";
+    if (state.digest === name) body.innerHTML = "<p>Impossible de lire ce résumé. Vérifie que Filon tourne toujours.</p>";
   }
 }
 
@@ -974,6 +987,7 @@ function renderStats() {
         { label: "Déjà contactés", value: contacts.filter((c) => !["nouveau", "a_faire"].includes(c.status)).length },
       ])}</section>` : ""}
     </div>
+    ${bilanHTML(sent, answered)}
     ${besoinsHTML()}
     ${tasteStatsHTML()}`;
 }
@@ -989,6 +1003,68 @@ function questionsChartHTML(offers) {
     { label: "Rémunération demandée", value: asked("paie") },
     { label: "Montant obtenu", value: offers.filter((o) => q(o, "paie")?.montant != null).length },
   ])}</section>`;
+}
+
+/* ---------- what gets answers: do the veille's score and the sort's affinity predict them? ---------- */
+const SENT_TEXT = /^(Candidature envoyée|Premier message envoyé)$/;
+const ANSWER_TEXT = /^(Réponse reçue|Clos : (refus|acceptée))$/;
+/** Days from the first sending to the first answer, from the history the app writes when a card moves. */
+function answerDelay(item) {
+  const h = [...(entry(item.id).history || [])].sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  const sent = h.find((x) => SENT_TEXT.test(x.text));
+  const ans = sent && h.find((x) => ANSWER_TEXT.test(x.text) && x.date >= sent.date);
+  return ans ? daysBetween(sent.date, ans.date) : null;
+}
+function bilanHTML(sent, answered) {
+  if (sent.length < 2) return "";
+  const got = new Set(answered.map((i) => i.id));
+  const interview = (i) => i.status === "discussion" || (entry(i.id).journal || []).length > 0 || entry(i.id).closeReason === "acceptée";
+  const tagsOf = (i) => state.data.tags?.[i.id] || {};
+  const site = (i) => (i.kind === "contact" ? "contact direct" : (hostOf(i.url).replace(/^(www|jobs|careers|apply|boards|job-boards)\./, "") || "sans lien"));
+  const band = (i) => { const a = affinityOf(i.id); return !a?.known ? "pas assez de swipes" : a.percent >= 60 ? "60 % et plus" : a.percent >= 45 ? "45 à 59 %" : "moins de 45 %"; };
+  const groups = [
+    ["Note de la veille", (i) => (i.kind !== "offre" ? null : i.score == null ? "sans note" : i.score >= 5 ? "5 sur 5" : i.score === 4 ? "4 sur 5" : "3 et moins")],
+    ["Affinité du tri", (i) => (i.kind === "offre" ? band(i) : null)],
+    ["Type de structure", (i) => (i.kind === "offre" ? (tagsOf(i).structure ? tagLabel(tagsOf(i).structure) : "non étiquetée") : i.type || "contact")],
+    ["Canal", site],
+  ];
+  const table = ([title, keyOf]) => {
+    const rows = new Map();
+    sent.forEach((i) => {
+      const k = keyOf(i);
+      if (k == null) return;
+      const r = rows.get(k) || { label: k, n: 0, rep: 0, ent: 0 };
+      r.n += 1; r.rep += got.has(i.id) ? 1 : 0; r.ent += interview(i) ? 1 : 0;
+      rows.set(k, r);
+    });
+    const list = [...rows.values()].sort((a, b) => b.n - a.n).slice(0, 6);
+    if (list.length < 2) return "";
+    return `<section class="chart"><h3>${title}</h3><table class="bilan-table">
+      <thead><tr><th scope="col"><span class="visually-hidden">Groupe</span></th><th scope="col">Envois</th><th scope="col">Réponses</th><th scope="col">Entretiens</th></tr></thead>
+      <tbody>${list.map((r) => `<tr><th scope="row">${esc(r.label)}</th><td>${r.n}</td>
+        <td><span class="bilan-rate"><span class="bar-track" aria-hidden="true"><span class="bar-fill" style="width:${Math.round((r.rep / r.n) * 100)}%"></span></span><span>${r.rep}${r.n >= 3 ? ` <span class="muted">(${Math.round((r.rep / r.n) * 100)} %)</span>` : ""}</span></span></td>
+        <td>${r.ent}</td></tr>`).join("")}</tbody></table></section>`;
+  };
+  // one sentence, only when the groups are big enough to say something
+  const rate = (list) => (list.length ? list.filter((i) => got.has(i.id)).length / list.length : 0);
+  const top = sent.filter((i) => i.kind === "offre" && i.score >= 5), rest = sent.filter((i) => i.kind === "offre" && i.score != null && i.score < 5);
+  let verdict = "Il faut au moins trois envois par groupe pour comparer : pour l’instant, ces chiffres sont indicatifs.";
+  if (top.length >= 3 && rest.length >= 3) {
+    const a = Math.round(rate(top) * 100), b = Math.round(rate(rest) * 100);
+    verdict = a > b + 10 ? `Les offres notées 5 obtiennent ${a} % de réponses, contre ${b} % pour les autres : la note de la veille vise juste.`
+      : a + 10 < b ? `Les offres notées 5 obtiennent ${a} % de réponses, contre ${b} % pour les autres : la note ne prédit pas les réponses. Regarde ce qui marche ci-dessous, et dis-le dans ton profil pour que la veille ajuste son barème.`
+        : `Les offres notées 5 et les autres obtiennent à peu près autant de réponses (${a} % et ${b} %).`;
+  }
+  const delays = sent.map(answerDelay).filter((d) => d != null).sort((a, b) => a - b);
+  const median = delays.length ? delays[Math.floor((delays.length - 1) / 2)] : null;
+  const tables = groups.map(table).join("");
+  return `
+    <section class="needs bilan">
+      <h2>Ce qui obtient des réponses</h2>
+      <p class="hint">Est-ce que la note de la veille et l’affinité du tri annoncent vraiment les réponses ? Une réponse, c’est un entretien, un refus ou une acceptation ; un entretien, une fiche passée « En discussion » ou avec un journal d’entretien.</p>
+      <p class="needs-todo">${esc(verdict)}${median != null ? ` Délai de réponse médian : ${plural(median, "jour", "jours")} (sur ${plural(delays.length, "réponse", "réponses")}), la relance automatique part à ${FOLLOW_UP_DAYS} jours.` : ""}</p>
+      ${tables ? `<div class="bilan-grid">${tables}</div>` : ""}
+    </section>`;
 }
 
 /* ---------- profil ---------- */
@@ -1036,8 +1112,12 @@ function showView(view, { push = true } = {}) {
     const h = state.data.reglages?.veille_horaires;
     $("#veille-hint").textContent = h ? `La veille passe : ${h}.` : "La veille passe aux horaires de tes tâches planifiées dans Claude Code.";
     $("#veille-runs").innerHTML = veilleRunsHTML();
-    if (!state.digest && state.data.digests.length) showDigest(state.data.digests[0]); else renderDigestList();
+    renderWatchStatus();
+    if (state.watchOpen) renderWatch();
+    else if (!state.digest && state.data.digests.length) showDigest(state.data.digests[0]);
+    else renderDigestList();
   }
+  if (view === "entretiens") renderEntretiens();
   if (view === "stats") renderStats();
   if (view === "profil" && !profilDirty) loadProfil();
   if (view === "setup") renderSetup();
@@ -1181,6 +1261,7 @@ async function boot() {
       await refresh();
       if (state.view === "board") renderBoard();
       if (state.view === "stats") renderStats();
+      if (state.view === "entretiens" && !ent.practice) renderEntretiens();
       triAfterRefresh();
     } catch { /* offline */ }
   });
@@ -1193,10 +1274,13 @@ async function boot() {
   const configured = !!state.data.reglages?.configure_le;
   showView(!configured ? "setup" : VIEWS.includes(initial) ? initial : "board", { push: false });
   const fiche = new URLSearchParams(location.search).get("fiche");
-  setupTri({ autoOpen: !fiche && state.view === "board" });
+  const capture = location.hash.startsWith("#capture=");
+  setupTri({ autoOpen: !fiche && !capture && state.view === "board" });
   setupPrep();
   setupSetup();
   setupOutils();
+  setupEntretiens();
+  setupCapture();
   if (fiche && configured) {
     history.replaceState(null, "", location.pathname + location.hash);
     openFromLink(fiche);

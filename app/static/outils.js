@@ -126,10 +126,17 @@ function openCompare() {
 }
 
 /* ---------- add an offer by hand ---------- */
-function openOfferDialog() {
+/** fields, origin: a capture from the browser or an offer found at a followed company (capture.js). */
+function openOfferDialog(fields = null, origin = "") {
   const dlg = $("#offer-dialog");
+  if (dlg.open) dlg.close();
   dlg.querySelector("form").reset();
   $("#offer-error").textContent = "";
+  $("#offer-known").hidden = true;
+  $("#offer-ad").open = false;
+  $("#offer-ad-state").textContent = "(facultatif)";
+  $("#offer-origin").value = "";
+  if (fields) fillOfferForm(fields, origin);
   dlg.showModal();
   $("#offer-intitule").focus();
 }
@@ -137,7 +144,7 @@ async function submitOffer(form) {
   const body = Object.fromEntries(new FormData(form).entries());
   try {
     const res = await api("/api/offre", body);
-    Object.assign(state.data, { gouts: res.gouts, affinity: res.affinity, items: res.items, suivi: res.suivi });
+    await refresh();                  // the kept ad text and the followed companies change too
     $("#offer-dialog").close();
     if (state.view !== "board") showView("board");
     renderBoard();
@@ -194,7 +201,10 @@ let paletteSel = 0, paletteList = [];
 function paletteCommands() {
   const cmds = [
     { label: "Aller à Candidatures", run: () => showView("board") },
+    { label: "Aller à Entretiens", run: () => showView("entretiens") },
+    { label: "S’entraîner aux questions d’entretien", run: () => { showView("entretiens"); startPractice(); } },
     { label: "Aller à Veille", run: () => showView("digests") },
+    { label: "Entreprises suivies", run: () => { showView("digests"); renderWatch(); } },
     { label: "Aller à Statistiques", run: () => showView("stats") },
     { label: "Aller à Profil", run: () => showView("profil") },
     { label: "Ajouter une offre à la main", run: openOfferDialog },

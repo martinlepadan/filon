@@ -53,7 +53,7 @@
   /* the pen: hand strokes drawn as masks, so they take the theme's ink */
   --pen-circle: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 100' preserveAspectRatio='none'%3E%3Cpath d='M34 20C70 5 146 4 180 24s20 54-18 66S38 99 15 72 10 27 58 12' fill='none' stroke='black' stroke-width='2.6' stroke-linecap='round' vector-effect='non-scaling-stroke'/%3E%3C/svg%3E");
   --pen-strike: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 20' preserveAspectRatio='none'%3E%3Cpath d='M3 14C52 9 118 12 197 5' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' vector-effect='non-scaling-stroke'/%3E%3C/svg%3E");
-  --pen-line: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 12' preserveAspectRatio='none'%3E%3Cpath d='M2 7C70 3 130 10 205 6S330 2 398 7' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' vector-effect='non-scaling-stroke'/%3E%3C/svg%3E");
+  --pen-line: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 12' preserveAspectRatio='none'%3E%3Cpath d='M2 6.5C80 4.5 140 8 210 6S330 4.6 398 6.5' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' vector-effect='non-scaling-stroke'/%3E%3C/svg%3E");
 }
 
 @media (prefers-color-scheme: dark) {
@@ -122,7 +122,9 @@ dialog h2, .prose h1, .prose h2, .chart h2, .needs h2, .taste h2, .setup-form h2
   border-bottom: 3px solid var(--hall);
 }
 .brand { display: flex; align-items: baseline; gap: 14px; padding-bottom: 10px; min-width: 0; }
-.brand-mark { font: 900 40px/.9 var(--sans); font-stretch: 62%; letter-spacing: -.01em; color: var(--ink); }
+/* the name as a hall of the catalogue: its F set in the red marker, the rest in ink */
+.brand-mark { display: inline-flex; align-items: stretch; font: 900 40px/.82 var(--sans); font-stretch: 62%; letter-spacing: -.01em; color: var(--ink); }
+.brand-f { display: grid; place-items: center; margin-right: 3px; padding: 4px 5px 3px 6px; background: var(--hall); color: var(--hall-ink); }
 .brand-sub { font-size: 14px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 
 .tabs { display: flex; align-items: flex-end; gap: 2px; justify-self: center; }
@@ -156,15 +158,24 @@ main { padding: 20px 28px 48px; overflow-anchor: none; }
 /* ---------- today: the route ---------- */
 .today { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px 26px; margin-bottom: 18px; }
 .today-title { margin: 0; font-size: 44px; }
-/* one hand line from the first stop to the last, each stop a small circle drawn on it.
-   Stops share the width equally, so the last centre is known: (100% + gap) / n from the right, less the gap and the dot offset. */
-.route { --n: 3; --gap: 18px; --dot-x: 11px; --dot-y: 14px; position: relative; list-style: none; display: flex; gap: var(--gap); margin: 0; padding: 0; min-width: 0; }
+/* the route leaves from today (a small filled dot right after the title) and runs, by hand, to the
+   last stop. Stops sit in three fixed slots, so the line's end is known whatever their number:
+   lead + (n - 1) slots + the dot offset. */
+.route {
+  --n: 3; --gap: 18px; --lead: 120px; --dot-x: 11px; --dot-y: 14px;
+  --slot: calc((100% - var(--lead) - 2 * var(--gap)) / 3);
+  position: relative; list-style: none; display: flex; gap: var(--gap); margin: 0; padding: 0 0 0 var(--lead); min-width: 0;
+}
 .route::before {
-  content: ""; position: absolute; top: calc(var(--dot-y) - 7px); height: 12px;
-  left: var(--dot-x); right: calc((100% + var(--gap)) / var(--n) - var(--gap) - var(--dot-x));
+  content: ""; position: absolute; top: calc(var(--dot-y) - 6px); height: 12px; left: 4px;
+  width: calc(var(--lead) - 4px + (var(--n) - 1) * (var(--slot) + var(--gap)) + var(--dot-x));
   background: var(--biro); -webkit-mask: var(--pen-line) center / 100% 100% no-repeat; mask: var(--pen-line) center / 100% 100% no-repeat;
 }
-.route li { position: relative; flex: 1 1 0; min-width: 0; padding-top: 28px; }
+.route::after {   /* today */
+  content: ""; position: absolute; left: 0; top: calc(var(--dot-y) - 4px); width: 9px; height: 8px; border-radius: 50% 45% 55% 50%;
+  background: var(--biro);
+}
+.route li { position: relative; flex: 0 0 calc((100% - 2 * var(--gap)) / 3); min-width: 0; padding-top: 28px; }
 .route li::before, .route li::after { content: ""; position: absolute; left: calc(var(--dot-x) - 10px); top: calc(var(--dot-y) - 8.5px); width: 20px; height: 17px; }
 .route li::before { background: var(--paper); border-radius: 50%; transform: scale(.82); }   /* the line stops at the circle's edge */
 .route li::after {
@@ -350,6 +361,7 @@ body.panel-open .card .card-meta, body.panel-open .card .next, body.panel-open .
 body.panel-open .column-title { font-size: 17px; padding-inline: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 body.panel-open .card { padding: 7px 8px; }
 body.panel-open .today-title { font-size: 32px; }
+body.panel-open .route { --lead: 36px; --gap: 12px; }
 body.panel-open .stop { grid-template-columns: minmax(0, 1fr); }
 body.panel-open .stop-when { grid-row: auto; font-size: 24px; margin-bottom: 2px; }
 body.panel-open .group-head { font-size: 13px; }
@@ -751,8 +763,9 @@ body.tri-on { overflow: hidden; }
   .tab { padding: 10px 8px 12px; font-size: 14px; white-space: nowrap; }
   .tri-open { margin: 0 0 6px 6px; }
   main { padding: 14px 16px 40px; }
-  .route { flex-direction: column; }
-  .route::before { display: none; }
+  .route { flex-direction: column; padding-left: 0; }
+  .route::before, .route::after { display: none; }
+  .route li { flex-basis: auto; }
   .items-table .opt { display: none; }
   .items-table .t-title { min-width: 200px; }
   .table-view { max-height: none; }

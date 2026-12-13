@@ -171,7 +171,7 @@ A monochrome print palette with two inks of meaning: hall red for the catalogue'
 - **Press Ink** (#141414): all text, every outline, filled primary buttons, the active segment, the toast. In dark mode it becomes bone (#e8e5dd).
 
 ### Secondary
-- **Hall Red** (#c8322d): the hall letter markers A–F, the 3px masthead rule and the rule under the sort's heading. Identical in both themes.
+- **Hall Red** (#c8322d): the hall letter markers A–F, the F of the wordmark (Filon is hall F of its own catalogue) and the favicon, the 3px masthead rule and the rule under the sort's heading. Identical in both themes.
 - **Late Red** (#a8231d): overdue dates, warnings, refusals, a withdrawn ad. It is the darker cousin of hall red so text stays readable (dark: #f08a7e).
 
 ### Tertiary
@@ -187,7 +187,7 @@ A monochrome print palette with two inks of meaning: hall red for the catalogue'
 - **Strong Hairline** (#85817a): dividers inside a cell or segmented control, dashed empty-hall outline.
 
 ### Named Rules
-**The Spot Red Rule.** Hall red appears only on hall letters, the masthead rule and the sort's heading rule; late red only on what is overdue or wrong. Never use red for emphasis, buttons or decoration.
+**The Spot Red Rule.** Hall red appears only on hall letters (the wordmark's F included), the masthead rule and the sort's heading rule; late red only on what is overdue or wrong. Never use red for emphasis, buttons or decoration.
 
 **The Pen Is Hers Rule.** Ballpoint blue marks only a decision the student made (or the focus of her keyboard). The app never writes in biro on its own behalf.
 
@@ -200,7 +200,7 @@ A monochrome print palette with two inks of meaning: hall red for the catalogue'
 **Character:** One family in two widths, like a catalogue set in a single grotesque: the condensed heavy cut shouts the hall names, table codes and day counts; the normal cut reads the offers. Figures are tabular throughout so dates and counts line up in columns.
 
 ### Hierarchy
-- **Display** (900, 40px, 0.9, `wdth` 62): the Filon wordmark in the masthead only (32px under 760px).
+- **Display** (900, 40px, 0.9, `wdth` 62): the Filon wordmark in the masthead only (32px under 760px). Its F sits in a red hall marker, the rest in ink.
 - **Headline** (800, 44px, 1.02, `wdth` 68): view titles such as « Aujourd'hui » and section titles; prose h1 at 46px.
 - **Title** (800, 21–36px, 1.02–1.1, `wdth` 68–72): panel title (32px), dialog h2 (30px), sort card title (36px), hall names (21px), panel section heads (19px at `wdth` 72), stats chart heads (24px).
 - **Day count** (800, 30px, 1, `wdth` 66): the dates in the route.
@@ -216,7 +216,7 @@ A monochrome print palette with two inks of meaning: hall red for the catalogue'
 
 ## Layout
 
-A full-width page with a 28px gutter (16px under 760px) under a sticky masthead: wordmark and period on the left, centered text tabs, a filled « Trier » button, the theme toggle on the right. Below, the Aujourd'hui route (up to three stops), a one-line toolbar (search, view switch, Filtres, Ajouter une offre pushed right), then the board.
+A full-width page with a 28px gutter (16px under 760px) under a sticky masthead: wordmark and period on the left, centered text tabs, a filled « Trier » button, the theme toggle on the right. Below, the Aujourd'hui route: a small biro dot for today, then one hand line to up to three stops, drawn even when there is only one, a one-line toolbar (search, view switch, Filtres, Ajouter une offre pushed right), then the board.
 
 The board is a six-column grid (five halls at minmax(210px, 1fr) plus Clos) with 14px between halls and zero between cells; each hall scrolls on its own. When the side panel opens (540px, fixed right under the masthead), the main area pads right and the board compresses to six equal columns, hiding cell meta, organisation and counts so only code and title remain. Under 1200px the panel overlays with a lift shadow; under 760px halls become 84vw scroll-snapped columns and tabs scroll horizontally.
 

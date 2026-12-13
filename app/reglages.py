@@ -194,7 +194,9 @@ def rules(r: dict) -> dict:
         y, m = int(debut[:4]), int(debut[5:])
         before = [MOIS[i] for i in range(m - 1)]
         pat = "|".join(re.escape(x).replace("é", "[ée]").replace("û", "[uû]") for x in before)
-        out["debut_tot"] = rf"d[ée]but[^.;\n]{{0,40}}({pat})|d[èe]s ({pat})|^(1er )?({pat}) {y}" if before else None
+        later = "|".join(str(y + k) for k in range(1, 4))           # « début mars 2028 » is not too early
+        out["debut_tot"] = (rf"(?:d[ée]but[^.;\n]{{0,40}}({pat})|d[èe]s ({pat}))(?!\w|\s+(?:{later})\b)|^(1er )?({pat}) {y}"
+                            if before else None)
         here = MOIS[m - 1]
         out["debut"] = [(f"Avant {here}", f"{pat}|hiver|début {y}") if before else None,
                         (f"{here.capitalize()} ou après", rf"\b{here}\b|{MOIS[m % 12]}|été" if m in (5, 6, 7) else rf"\b{here}\b|{MOIS[m % 12]}"),

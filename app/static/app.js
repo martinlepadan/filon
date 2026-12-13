@@ -967,12 +967,12 @@ function renderStats() {
       <section class="chart"><h2>Où en sont les fiches</h2>${bars(COLUMNS.map((c) => ({ label: c.title, value: all.filter((i) => i.status === c.id).length })))}</section>
       <section class="chart"><h2>Offres par note</h2>${bars([5, 4, 3, 2, 1].map((n) => ({ label: `${n} sur 5`, value: offers.filter((o) => o.score === n).length })))}</section>
       ${questionsChartHTML(offers)}
-      <section class="chart"><h2>Contacts</h2>${bars([
+      ${contacts.length ? `<section class="chart"><h2>Contacts</h2>${bars([
         { label: "Privé", value: contacts.filter((c) => c.type === "privé").length },
         { label: "Académique", value: contacts.filter((c) => c.type === "académique").length },
         { label: "Priorité 1", value: contacts.filter((c) => c.priority === 1).length },
         { label: "Déjà contactés", value: contacts.filter((c) => !["nouveau", "a_faire"].includes(c.status)).length },
-      ])}</section>
+      ])}</section>` : ""}
     </div>
     ${besoinsHTML()}
     ${tasteStatsHTML()}`;
@@ -1101,6 +1101,7 @@ function renderBrand() {
 /** ?fiche=o-12 (from a desktop notification): open that card. Also callable from Filon's window. */
 function openFromLink(id) {
   if (!id || !itemById(id)) return;
+  if (tri.open) closeTri();             // the card asked for comes first
   if (state.view !== "board") showView("board");
   openPanel(id);
 }
@@ -1191,11 +1192,11 @@ async function boot() {
   const initial = location.hash.slice(1);
   const configured = !!state.data.reglages?.configure_le;
   showView(!configured ? "setup" : VIEWS.includes(initial) ? initial : "board", { push: false });
-  setupTri();
+  const fiche = new URLSearchParams(location.search).get("fiche");
+  setupTri({ autoOpen: !fiche && state.view === "board" });
   setupPrep();
   setupSetup();
   setupOutils();
-  const fiche = new URLSearchParams(location.search).get("fiche");
   if (fiche && configured) {
     history.replaceState(null, "", location.pathname + location.hash);
     openFromLink(fiche);

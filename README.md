@@ -8,7 +8,18 @@ Filon aide à chercher un stage sans s'y noyer. C'est une petite application loc
 - **Rien à installer à part Python.** Le serveur n'utilise que la bibliothèque standard de Python, l'interface est en JavaScript sans dépendance. Il n'y a ni base de données, ni compte, ni Docker.
 - **L'interface est en français**, et pensée pour les stages en France : gratification, durée, niveau demandé, note éthique.
 
+![Le tableau des candidatures, avec la fiche complète d'une offre ouverte à droite](docs/captures/tableau.png)
+
+*Les captures montrent des données de démonstration : toutes les structures et les offres sont inventées (voir « Essayer avec la démo »).*
+
 ## Ce que ça fait
+
+| | |
+|---|---|
+| ![Le tri : une offre à la fois, non, oui ou coup de cœur](docs/captures/tri.png) | ![Comparer trois offres côte à côte](docs/captures/comparer.png) |
+| **Le tri** : une offre à la fois, avec sa fiche complète. | **Comparer** jusqu'à trois offres, reste après loyer compris. |
+| ![Questions au recruteur, doublon signalé et kit de candidature](docs/captures/questions.png) | ![Statistiques : ce que demandent les offres et ce que le tri a appris](docs/captures/statistiques.png) |
+| **Les questions au recruteur**, les doublons et le kit de candidature. | **Ce que demandent les offres**, outil par outil, et ce que le tri a appris. |
 
 - **Tableau des candidatures.** Les étapes sont Nouveau, À faire, Envoyé, Relancé, En discussion, Clos. Un agenda montre les relances et les dates limites. Il existe trois affichages : colonnes, tableau, par entreprise.
 - **Fiches complètes.** Pour chaque offre : missions, profil demandé, outils, rémunération, durée, niveau, points bloquants, note éthique (✅ ⚠ ⛔). Pas besoin d'ouvrir l'annonce.
@@ -42,7 +53,20 @@ Deux paquets sont facultatifs : `poppler-utils` sert à lire un CV en PDF, `libn
 
 ## Premier lancement
 
+![La configuration du premier lancement : ce que tu cherches](docs/captures/configuration.png)
+
 Filon te pose quelques questions : ton CV, ce que tu cherches (type, période, durée, rémunération minimale), où, et ce qui t'intéresse ou ce que tu veux éviter. Tes réponses vont dans `donnees/reglages.json`, et un profil de recherche lisible est écrit dans `donnees/profil.md`. L'app s'en sert pour lire les offres, et la veille pour chercher. Tout se modifie plus tard, dans Profil, avec « Refaire la configuration ».
+
+## Essayer avec la démo
+
+Pour voir Filon rempli sans rien configurer, avec une douzaine d'offres inventées :
+
+```bash
+FILON_DATA=/tmp/filon-demo python3 app/demo.py
+FILON_DATA=/tmp/filon-demo VEILLE_PORT=8788 python3 app/server.py   # puis ouvre http://localhost:8788
+```
+
+La démo n'écrit que dans un dossier vide : elle ne touche jamais à tes données.
 
 ## La veille
 

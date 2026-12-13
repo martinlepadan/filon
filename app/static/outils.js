@@ -19,12 +19,16 @@ function restHTML(item) {
 }
 
 /* ---------- duplicates (server: same structure and close title, or same link) ---------- */
+/** The site of a link, or "" when the veille wrote something that is not one. */
+function hostOf(url) {
+  try { return url ? new URL(url).hostname : ""; } catch { return ""; }
+}
 function duplicatesHTML(item) {
   const others = (item.doublons || []).map(itemById).filter(Boolean);
   if (!others.length) return "";
   return `<div class="dup-banner" role="note"><p><strong>Doublon possible.</strong> La même offre semble suivie ailleurs :</p>
     <ul class="list">${others.map((o) => `<li><button class="linked-btn grow" data-open="${o.id}">
-      <span class="linked-name">${esc(typo(o.title))}</span><br><span class="linked-sub">${esc(orgShort(o))} · ${COLUMN_BY_ID[o.status].title}${o.url ? ` · ${esc(new URL(o.url, location.href).hostname)}` : ""}</span>
+      <span class="linked-name">${esc(typo(o.title))}</span><br><span class="linked-sub">${esc(orgShort(o))} · ${COLUMN_BY_ID[o.status].title}${hostOf(o.url) ? ` · ${esc(hostOf(o.url))}` : ""}</span>
     </button></li>`).join("")}</ul>
     <p class="hint">Si c’est la même, garde la plus complète et clos l’autre (« Écartée par moi »).</p></div>`;
 }

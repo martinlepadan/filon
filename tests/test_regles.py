@@ -26,6 +26,19 @@ class Notes(unittest.TestCase):
         self.assertEqual(ethics["mark"], "⚠")
         self.assertEqual(rest, "Bac+5 demandé.")
 
+    def test_pay_after_ethics_stays_out_of_it(self):
+        ethics, rest = server.split_notes("Éthique ✅ : recherche publique. 1 400 €/mois. Durée à négocier.")
+        self.assertEqual(ethics["text"], "recherche publique")
+        self.assertEqual(rest, "Durée à négocier.")         # the amount is in the pay fact
+
+
+class Dates(unittest.TestCase):
+    def test_only_days_that_exist(self):
+        self.assertEqual(server.parse_date(" 2027-02-28 "), "2027-02-28")
+        self.assertIsNone(server.parse_date("2027-02-30"))
+        self.assertIsNone(server.parse_date("2026-13-01"))
+        self.assertIsNone(server.parse_date("bientôt"))
+
 
 class Flags(unittest.TestCase):
     def setUp(self):
@@ -45,6 +58,8 @@ class Flags(unittest.TestCase):
         self.assertIn("dates", self.flags("Début en mars 2027"))
         self.assertNotIn("dates", self.flags("Début en mai 2027"))
         self.assertNotIn("dates", self.flags("Début 2027"))      # too vague to say
+        self.assertNotIn("dates", self.flags("Début mars 2028"))  # a later year is not too early
+        self.assertIn("dates", self.flags("Dès février, pour 4 mois"))
 
     def test_level(self):
         self.assertIn("niveau", self.flags("Stage de fin d'études, M2"))

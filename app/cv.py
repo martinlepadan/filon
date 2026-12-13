@@ -52,7 +52,10 @@ def extract(path: Path) -> str:
     if ext == ".pdf":
         if not shutil.which("pdftotext"):
             return ""
-        r = subprocess.run(["pdftotext", "-layout", "-enc", "UTF-8", str(path), "-"], capture_output=True, timeout=60)
+        try:
+            r = subprocess.run(["pdftotext", "-layout", "-enc", "UTF-8", str(path), "-"], capture_output=True, timeout=60)
+        except (subprocess.TimeoutExpired, OSError):
+            return ""
         return r.stdout.decode("utf-8", "replace") if r.returncode == 0 else ""
     try:
         with zipfile.ZipFile(path) as z:
@@ -87,6 +90,11 @@ def save_upload(name: str, data: bytes) -> tuple[dict | None, str | None]:
     found = tidy(extract(dest)) if ext not in (".txt", ".md") else tidy(data.decode("utf-8", "replace"))
     if found.strip():
         TEXT.write_text(found, encoding="utf-8")
+    elif TEXT.exists() and TEXT.read_text(encoding="utf-8").strip():
+        # the old text belongs to the old CV: keep a copy, and let the setup ask for the new one
+        import sauvegarde
+        sauvegarde.keep_copy(TEXT)
+        TEXT.write_text("", encoding="utf-8")
     return info(), None
 
 

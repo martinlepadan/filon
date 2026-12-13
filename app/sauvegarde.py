@@ -22,7 +22,8 @@ from chemins import DATA, SAUVEGARDES  # noqa: E402
 
 KEEP_DAYS = 14
 KEEP_MONTHS = 6
-SKIP = {"sauvegardes", "cv"}         # the CV does not change: no need to copy it every day
+SKIP = {"sauvegardes"}
+KEEP_TIMED = 5                       # copies made by hand or before a restore (AAAA-MM-JJ-HHMMSS)
 _done: str | None = None             # the day a copy was last checked for, in this process
 
 
@@ -33,7 +34,11 @@ def _copy_into(dest: Path) -> None:
     for p in DATA.iterdir():
         if p.name in SKIP or p.name.startswith("."):
             continue
-        if p.is_dir():
+        if p.name == "cv":            # the uploaded file does not change: only its text, which can be edited
+            if (p / "cv.txt").is_file():
+                (tmp / "cv").mkdir()
+                shutil.copy2(p / "cv.txt", tmp / "cv" / "cv.txt")
+        elif p.is_dir():
             shutil.copytree(p, tmp / p.name, ignore=shutil.ignore_patterns(".tmp-*"))
         elif p.is_file():
             shutil.copy2(p, tmp / p.name)
@@ -48,13 +53,15 @@ def copies() -> list[Path]:
 
 
 def prune() -> None:
-    days = copies()
-    keep = set(days[-KEEP_DAYS:])
+    all_copies = copies()
+    days = [p for p in all_copies if len(p.name) == 10]          # one a day, made by daily()
+    timed = [p for p in all_copies if len(p.name) > 10]
+    keep = set(days[-KEEP_DAYS:]) | set(timed[-KEEP_TIMED:])
     months: dict[str, Path] = {}
     for p in days:
         months.setdefault(p.name[:7], p)
     keep |= set(sorted(months.values())[-KEEP_MONTHS:])
-    for p in days:
+    for p in all_copies:
         if p not in keep:
             shutil.rmtree(p, ignore_errors=True)
 
@@ -91,6 +98,7 @@ def now() -> Path:
     dest = SAUVEGARDES / datetime.now().strftime("%Y-%m-%d-%H%M%S")
     SAUVEGARDES.mkdir(parents=True, exist_ok=True)
     _copy_into(dest)
+    prune()
     return dest
 
 

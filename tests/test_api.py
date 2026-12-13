@@ -150,6 +150,24 @@ class Api(unittest.TestCase):
         code, _ = call("/api/cv", raw=b"x", headers={"X-Filename": "cv.exe"})
         self.assertEqual(code, 400)
 
+    def test_unreadable_new_cv_clears_the_old_text(self):
+        (DATA / "cv").mkdir(exist_ok=True)
+        (DATA / "cv" / "cv.txt").write_text("Ancien CV", encoding="utf-8")
+        doc = BytesIO()
+        with zipfile.ZipFile(doc, "w") as z:
+            z.writestr("autre.xml", "rien")
+        code, res = call("/api/cv", raw=doc.getvalue(), headers={"X-Filename": "nouveau.docx"})
+        self.assertEqual(code, 200)
+        self.assertFalse(res["texte_present"])
+        self.assertTrue(any(p.name.startswith("cv-") for p in (DATA / "sauvegardes").iterdir()))
+
+    def test_patch_fields_are_checked(self):
+        for bad in ({"nextAction": {"date": "bientôt"}}, {"notes": 3}, {"pieces": "cv.pdf"}, {"links": ["../x"]}):
+            code, _ = call("/api/item/o-1", bad)
+            self.assertEqual(code, 400, bad)
+        code, _ = call("/api/item/o-1", {"nextAction": {"date": "2027-01-10", "label": "Relancer"}, "links": ["o-2"], "notes": "ok"})
+        self.assertEqual(code, 200)
+
     # --- files
     def test_only_listed_pieces_open(self):
         (DATA / "pieces").mkdir()

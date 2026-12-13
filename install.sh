@@ -30,7 +30,13 @@ DATA="${FILON_DATA:-$DIR/donnees}"
 mkdir -p "$DATA"
 ok "dossier de données : $DATA (jamais envoyé dans git)"
 
-if [ "$NATIVE" = 1 ]; then EXEC="$(command -v python3) $DIR/app/fenetre.py"; else EXEC="$DIR/app/launch.sh"; fi
+# Exec of a .desktop file: each argument in double quotes (the folder may hold spaces), and the data
+# folder passed on when it is not the default one
+q() { printf '"%s"' "$(printf '%s' "$1" | sed -e 's/[\\"`$]/\\\\&/g')"; }
+ENV=""
+if [ -n "${FILON_DATA:-}" ]; then ENV="env $(q "FILON_DATA=$(cd "$DATA" && pwd)") "; fi
+if [ "$NATIVE" = 1 ]; then EXEC="$ENV$(q "$(command -v python3)") $(q "$DIR/app/fenetre.py")"; else EXEC="$ENV$(q "$DIR/app/launch.sh")"; fi
+BROWSER_EXEC="$ENV$(q "$DIR/app/launch.sh")"
 mkdir -p "$APPS"
 if [ -f "$APPS/filon.desktop" ]; then cp "$APPS/filon.desktop" "$APPS/filon.desktop.bak"; warn "ancien raccourci gardé dans filon.desktop.bak"; fi
 cat > "$APPS/filon.desktop" <<DESKTOP
@@ -49,7 +55,7 @@ Actions=navigateur;
 
 [Desktop Action navigateur]
 Name=Ouvrir dans le navigateur
-Exec=$DIR/app/launch.sh
+Exec=$BROWSER_EXEC
 DESKTOP
 command -v update-desktop-database >/dev/null && update-desktop-database "$APPS" >/dev/null 2>&1 || true
 ok "Filon est dans le menu des applications"

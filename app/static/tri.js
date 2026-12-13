@@ -429,7 +429,8 @@ function triAfterRefresh() {
   updateTriButton();
 }
 
-function setupTri() {
+/** autoOpen: false when Filon opens on a given card (a notification), or anywhere else than the board. */
+function setupTri({ autoOpen = true } = {}) {
   $("#tri-open").addEventListener("click", openTri);
   $("#tri-close").addEventListener("click", closeTri);
   $("#tri-actions").addEventListener("click", (e) => {
@@ -478,5 +479,5 @@ function setupTri() {
   tri.seenCount = pendingOffers().length;
   updateTriButton();
   // at launch, open straight away if there are cards left to sort
-  if (tri.seenCount) openTri();
+  if (tri.seenCount && autoOpen) openTri();
 }

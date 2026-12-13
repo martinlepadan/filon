@@ -114,8 +114,15 @@ def load_suivi() -> dict:
 
 
 def parse_date(text) -> str | None:
+    """An ISO day that exists (the veille is an LLM: 2027-02-30 happens), or None."""
     text = (text or "").strip() if isinstance(text, str) else ""
-    return text if re.fullmatch(r"\d{4}-\d{2}-\d{2}", text) else None
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", text):
+        return None
+    try:
+        date.fromisoformat(text)
+    except ValueError:
+        return None
+    return text
 
 
 def contact_type(affiliation: str) -> str:
@@ -161,8 +168,9 @@ def pay_label(lo: int | None, hi: int | None) -> str:
     return f"{fmt(lo)} €" if lo == hi else f"{fmt(lo)} – {fmt(hi)} €"
 
 
-# the ethics sentence ends at a full stop followed by a capital, or at the end (so « S.A. » stays inside)
-_ETHICS = re.compile(r"Éthique\s*(✅|⚠️?|⛔)\s*(?:à vérifier)?\s*:?\s*(.*?)(?:\.\s+(?=[A-ZÀ-ÝÉ])|\.?\s*$)", re.S)
+# the ethics sentence ends at a full stop followed by a capital or a figure (« 1 500 €/mois. », as the
+# veille writes the pay next), or at the end (so « S.A. » stays inside)
+_ETHICS = re.compile(r"Éthique\s*(✅|⚠️?|⛔)\s*(?:à vérifier)?\s*:?\s*(.*?)(?:\.\s+(?=[A-ZÀ-ÝÉ0-9])|\.?\s*$)", re.S)
 
 
 def split_notes(notes: str) -> tuple[dict | None, str]:
@@ -173,6 +181,8 @@ def split_notes(notes: str) -> tuple[dict | None, str]:
         ethics = {"mark": m.group(1).replace("️", ""), "text": m.group(2).strip()}
         notes = (notes[: m.start()] + notes[m.end():]).strip()
     notes = re.sub(r"(^|(?<=\.\s))Rémunération inconnue[^.]*\.?\s*", "", notes).strip()   # the pay fact says it
+    # a sentence that is only the amount (« 1 400 €/mois brut. »): the pay fact shows it too
+    notes = re.sub(rf"(^|(?<=\.\s))(?:{_AMOUNT})(?:\s*(?:à|-|–)\s*(?:{_AMOUNT}))?\s*€\s*(?:/|par )\s*mois[^.]{{0,20}}\.\s*", "", notes).strip()
     return ethics, notes
 
 
@@ -512,6 +522,16 @@ def item_patch_error(item_id: str, body: dict) -> str | None:
     q = body.get("questions")
     if "questions" in body and not (isinstance(q, dict) and all(question_ok(k, v) for k, v in q.items())):
         return "réponse invalide"
+    n = body.get("nextAction")
+    if "nextAction" in body and n is not None and not (isinstance(n, dict) and parse_date(n.get("date"))
+                                                         and isinstance(n.get("label", ""), str) and len(n.get("label", "")) <= 200):
+        return "prochaine action invalide"
+    if "notes" in body and not (isinstance(body["notes"], str) and len(body["notes"]) <= 50_000):
+        return "notes invalides"
+    if "pieces" in body and not (isinstance(body["pieces"], list) and all(isinstance(x, str) for x in body["pieces"])):
+        return "pièces invalides"
+    if "links" in body and not (isinstance(body["links"], list) and all(isinstance(x, str) and ID_RE.fullmatch(x) for x in body["links"])):
+        return "liens invalides"
     j = body.get("journalAdd")
     if j and not (isinstance(j, dict) and parse_date(j.get("date")) and all(
             isinstance(j.get(k, ""), str) and len(j.get(k, "")) <= 4000 for k in JOURNAL_FIELDS)

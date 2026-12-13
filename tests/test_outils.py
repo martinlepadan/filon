@@ -32,6 +32,24 @@ class Backups(unittest.TestCase):
         self.assertNotIn("2026-01-01", kept)
         self.assertLessEqual(len(kept), sauvegarde.KEEP_DAYS + sauvegarde.KEEP_MONTHS)
 
+    def test_cv_text_is_copied_not_the_file(self):
+        (DATA / "cv").mkdir()
+        (DATA / "cv" / "cv.txt").write_text("Python", encoding="utf-8")
+        (DATA / "cv" / "cv.pdf").write_bytes(b"%PDF-1.4")
+        copy = sauvegarde.daily()
+        self.assertEqual((copy / "cv" / "cv.txt").read_text(), "Python")
+        self.assertFalse((copy / "cv" / "cv.pdf").exists())
+
+    def test_timed_copies_do_not_push_days_out(self):
+        root = DATA / "sauvegardes"
+        days = [f"2026-12-{d:02d}" for d in range(1, 15)]
+        for name in days + [f"2026-12-14-1200{s:02d}" for s in range(8)]:
+            (root / name).mkdir(parents=True)
+        sauvegarde.prune()
+        kept = {p.name for p in root.iterdir()}
+        self.assertTrue(set(days) <= kept)
+        self.assertEqual(len(kept - set(days)), sauvegarde.KEEP_TIMED)
+
     def test_restore_keeps_the_current_state(self):
         sauvegarde.daily()
         (DATA / "offres.csv").write_text("cassé", encoding="utf-8")
@@ -75,3 +93,23 @@ class CvText(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Demo(unittest.TestCase):
+    def test_demo_fills_an_empty_folder_and_nothing_else(self):
+        import os
+        import subprocess
+        import sys
+        import tempfile
+        from pathlib import Path
+        script = Path(__file__).resolve().parent.parent / "app" / "demo.py"
+        with tempfile.TemporaryDirectory() as d:
+            env = {**os.environ, "FILON_DATA": d}
+            self.assertEqual(subprocess.run([sys.executable, str(script)], env=env, capture_output=True).returncode, 0)
+            self.assertIn("Quillon Labs", (Path(d) / "offres.csv").read_text(encoding="utf-8"))
+            again = subprocess.run([sys.executable, str(script)], env=env, capture_output=True, text=True)
+            self.assertNotEqual(again.returncode, 0)          # a folder with offers is never written over
+            code = ("import server, json; s = server.state(); "
+                    "print(len(s['items']), len(s['fiches']), s['periode'])")
+            out = subprocess.run([sys.executable, "-c", code], env=env, cwd=script.parent, capture_output=True, text=True)
+            self.assertEqual(out.stdout.strip(), "12 8 4 mois, de mai à août 2027")

@@ -3,10 +3,11 @@
 PORT="${VEILLE_PORT:-8787}"
 URL="http://localhost:${PORT}"
 DIR="$(cd "$(dirname "$0")" && pwd)"
-if ! curl -fs "${URL}/api/ping" >/dev/null 2>&1; then
+ping() { python3 -c "import urllib.request,sys; urllib.request.urlopen(sys.argv[1], timeout=1)" "${URL}/api/ping" >/dev/null 2>&1; }
+if ! ping; then
   nohup python3 "${DIR}/server.py" >"${DIR}/server.log" 2>&1 &
   for _ in $(seq 1 30); do
-    curl -fs "${URL}/api/ping" >/dev/null 2>&1 && break
+    ping && break
     sleep 0.2
   done
 fi

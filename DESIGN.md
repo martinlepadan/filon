@@ -216,7 +216,7 @@ A monochrome print palette with two inks of meaning: hall red for the catalogue'
 
 ## Layout
 
-A full-width page with a 28px gutter (16px under 760px) under a sticky masthead: wordmark and period on the left, centered text tabs, a filled « Trier » button, the theme toggle on the right. Below, the Aujourd'hui route: one hand line across the full width, from a biro dot for today through a pen circle in front of each date (up to three, each action on one line) to a pen arrow at the right edge, so it stays long however little is planned, a one-line toolbar (search, view switch, Filtres, Ajouter une offre pushed right), then the board.
+A full-width page with a 28px gutter (16px under 760px) under a sticky masthead: wordmark and period on the left, centered text tabs, a filled « Trier » button, the theme toggle on the right. Below, the Aujourd'hui route: a wavy biro line above the stops, through a pen circle at the head of each one (up to three, in fixed places), running on to the right edge so it stays long however little is planned, a one-line toolbar (search, view switch, Filtres, Ajouter une offre pushed right), then the board.
 
 The board is a six-column grid (five halls at minmax(210px, 1fr) plus Clos) with 14px between halls and zero between cells; each hall scrolls on its own. When the side panel opens (540px, fixed right under the masthead), the main area pads right and the board compresses to six equal columns, hiding cell meta, organisation and counts so only code and title remain. Under 1200px the panel overlays with a lift shadow; under 760px halls become 84vw scroll-snapped columns and tabs scroll horizontally.
 

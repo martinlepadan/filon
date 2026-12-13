@@ -53,8 +53,7 @@
   /* the pen: hand strokes drawn as masks, so they take the theme's ink */
   --pen-circle: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 100' preserveAspectRatio='none'%3E%3Cpath d='M34 20C70 5 146 4 180 24s20 54-18 66S38 99 15 72 10 27 58 12' fill='none' stroke='black' stroke-width='2.6' stroke-linecap='round' vector-effect='non-scaling-stroke'/%3E%3C/svg%3E");
   --pen-strike: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 20' preserveAspectRatio='none'%3E%3Cpath d='M3 14C52 9 118 12 197 5' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' vector-effect='non-scaling-stroke'/%3E%3C/svg%3E");
-  --pen-line: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 12' preserveAspectRatio='none'%3E%3Cpath d='M2 6.5C80 4.5 140 8 210 6S330 4.6 398 6.5' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' vector-effect='non-scaling-stroke'/%3E%3C/svg%3E");
-  --pen-head: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M3.5 1.8C6 3.6 8.6 5 10.8 6.2 8.4 7.4 6 8.6 3.2 10.4' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --pen-line: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 12' preserveAspectRatio='none'%3E%3Cpath d='M2 7C70 3 130 10 205 6S330 2 398 7' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' vector-effect='non-scaling-stroke'/%3E%3C/svg%3E");
 }
 
 @media (prefers-color-scheme: dark) {
@@ -157,31 +156,22 @@ dialog h2, .prose h1, .prose h2, .chart h2, .needs h2, .taste h2, .setup-form h2
 main { padding: 20px 28px 48px; overflow-anchor: none; }
 
 /* ---------- today: the route ---------- */
-.today { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 10px 18px; margin-bottom: 18px; }
-.today-title { margin: 0; font-size: 44px; line-height: 1; }
-/* the route: one hand line across the whole width, from today (a dot just after the title)
-   through a circle in front of each date, on to an arrow at the right edge. Segments between
-   stops are short; the last one takes all the room left, so the line is long however little
-   is planned. --mid is the height of the dates' middle, where the line runs. */
-.route { --mid: 19px; list-style: none; display: flex; align-items: flex-start; margin: 0; padding: 0; min-width: 0; }
-.route::before {   /* today */
-  content: ""; flex: none; width: 9px; height: 8px; margin-top: calc(var(--mid) - 4px); border-radius: 50% 45% 55% 50%; background: var(--biro);
+.today { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px 26px; margin-bottom: 18px; }
+.today-title { margin: 0; font-size: 44px; }
+/* the route: a hand line above the stops, through a small pen circle at the head of each one,
+   running on to the right edge so it stays long however little is planned. Stops keep three
+   fixed places, so one or two of them sit at the start of the line, not spread across it. */
+.route { --gap: 18px; --dot-x: 11px; --dot-y: 14px; position: relative; list-style: none; display: flex; gap: var(--gap); margin: 0; padding: 0; min-width: 0; }
+.route::before {
+  content: ""; position: absolute; top: calc(var(--dot-y) - 6px); height: 12px; left: var(--dot-x); right: 0;
+  background: var(--biro); -webkit-mask: var(--pen-line) center / 100% 100% no-repeat; mask: var(--pen-line) center / 100% 100% no-repeat;
 }
-.route li { display: flex; align-items: flex-start; flex: 0 1 auto; min-width: 0; }
-.route li::before, .route::after {
-  content: ""; flex: 0 0 40px; height: 12px; margin-top: calc(var(--mid) - 6px); background: var(--biro);
-  -webkit-mask: var(--pen-line) center / 100% 100% no-repeat; mask: var(--pen-line) center / 100% 100% no-repeat;
-}
-.route::after {
-  flex: 1 1 60px; min-width: 60px;
-  -webkit-mask: var(--pen-head) right center / 12px 12px no-repeat, var(--pen-line) left center / calc(100% - 3px) 100% no-repeat;
-  mask: var(--pen-head) right center / 12px 12px no-repeat, var(--pen-line) left center / calc(100% - 3px) 100% no-repeat;
-}
-.route .stop { grid-template-columns: auto auto minmax(0, 1fr); max-width: 620px; padding-left: 0; }
-.route .stop-what { display: block; white-space: nowrap; text-overflow: ellipsis; }   /* one line, so the box ends where the words do */
-.route .stop::before {
-  content: ""; grid-row: span 2; align-self: start; width: 20px; height: 17px; margin: calc(var(--mid) - 4px - 8.5px) 2px 0 -1px;
-  background: var(--biro); -webkit-mask: var(--pen-circle) center / 100% 100% no-repeat; mask: var(--pen-circle) center / 100% 100% no-repeat;
+.route li { position: relative; flex: 0 0 calc((100% - 2 * var(--gap)) / 3); min-width: 0; padding-top: 28px; }
+.route li::before, .route li::after { content: ""; position: absolute; left: calc(var(--dot-x) - 10px); top: calc(var(--dot-y) - 8.5px); width: 20px; height: 17px; }
+.route li::before { background: var(--paper); border-radius: 50%; transform: scale(.82); }   /* the line stops at the circle's edge */
+.route li::after {
+  background: var(--biro);
+  -webkit-mask: var(--pen-circle) center / 100% 100% no-repeat; mask: var(--pen-circle) center / 100% 100% no-repeat;
 }
 .stop {
   display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 10px; align-items: baseline; width: 100%;
@@ -192,7 +182,7 @@ main { padding: 20px 28px 48px; overflow-anchor: none; }
 .stop-what { font-weight: 650; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .stop-who { color: var(--ink-2); font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .stop.is-late .stop-when { color: var(--late); }
-.today-more { justify-self: end; white-space: nowrap; margin-top: 3px; }
+.today-more { justify-self: end; white-space: nowrap; }
 .today-empty { margin: 0; color: var(--ink-2); }
 .today-all { grid-column: 1 / -1; list-style: none; margin: 0; padding: 8px 0 0; border-top: 1px solid var(--rule); display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 2px 24px; }
 .today-all .stop { padding: 6px 0; }
@@ -362,15 +352,9 @@ body.panel-open .card .card-meta, body.panel-open .card .next, body.panel-open .
 body.panel-open .column-title { font-size: 17px; padding-inline: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 body.panel-open .card { padding: 7px 8px; }
 body.panel-open .today-title { font-size: 32px; }
-body.panel-open .route { --mid: 16px; }
-body.panel-open .route li::before { flex-basis: 20px; }
-body.panel-open .today-title { margin-top: 1px; }
-body.panel-open .route .stop { grid-template-columns: auto minmax(0, 1fr); }
-body.panel-open .route .stop::before { grid-row: 1; }
+body.panel-open .route { --gap: 12px; }
+body.panel-open .stop { grid-template-columns: minmax(0, 1fr); }
 body.panel-open .stop-when { grid-row: auto; font-size: 24px; margin-bottom: 2px; }
-body.panel-open .stop-what { grid-column: 1 / -1; }
-body.panel-open .route .stop-what { display: -webkit-box; white-space: normal; }
-body.panel-open .route li { flex: 0 1 200px; }
 body.panel-open .group-head { font-size: 13px; }
 body.panel-open .card-title { font-size: 14px; }
 .panel-inner { padding: 0 26px 48px; }
@@ -771,7 +755,8 @@ body.tri-on { overflow: hidden; }
   .tri-open { margin: 0 0 6px 6px; }
   main { padding: 14px 16px 40px; }
   .route { flex-direction: column; }
-  .route::before, .route::after, .route li::before { display: none; }
+  .route::before { display: none; }
+  .route li { flex-basis: auto; }
   .items-table .opt { display: none; }
   .items-table .t-title { min-width: 200px; }
   .table-view { max-height: none; }

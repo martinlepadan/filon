@@ -51,7 +51,7 @@
   --ease: cubic-bezier(.16, 1, .3, 1);
 
   /* the pen: hand strokes drawn as masks, so they take the theme's ink */
-  --pen-circle: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 100' preserveAspectRatio='none'%3E%3Cpath d='M34 20C70 5 146 4 180 24s20 54-18 66S38 99 15 72 10 27 58 12' fill='none' stroke='black' stroke-width='2.6' stroke-linecap='round' vector-effect='non-scaling-stroke'/%3E%3C/svg%3E");
+  --pen-circle: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-8 -8 216 116' preserveAspectRatio='none'%3E%3Cpath d='M58 12C110 0 176 8 188 40S160 92 104 94 10 84 12 50 40 10 86 7' fill='none' stroke='black' stroke-width='2.6' stroke-linecap='round' vector-effect='non-scaling-stroke'/%3E%3C/svg%3E");
   --pen-strike: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 20' preserveAspectRatio='none'%3E%3Cpath d='M3 14C52 9 118 12 197 5' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' vector-effect='non-scaling-stroke'/%3E%3C/svg%3E");
   --pen-line: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 12' preserveAspectRatio='none'%3E%3Cpath d='M2 7C70 3 130 10 205 6S330 2 398 7' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' vector-effect='non-scaling-stroke'/%3E%3C/svg%3E");
 }
@@ -281,7 +281,7 @@ main { padding: 20px 28px 48px; overflow-anchor: none; }
 /* a coup de cœur: its code circled, as you would circle a table number in the catalogue */
 .card.loved .card-code { position: relative; color: var(--biro); }
 .card.loved .card-code::before, .panel-code.loved .code::before {
-  content: ""; position: absolute; inset: -6px -10px -5px -8px; pointer-events: none; transform: rotate(-4deg);
+  content: ""; position: absolute; inset: -7px -11px -6px -10px; pointer-events: none; transform: rotate(-4deg);
   background: var(--biro); -webkit-mask: var(--pen-circle) center / 100% 100% no-repeat; mask: var(--pen-circle) center / 100% 100% no-repeat;
 }
 .panel-code.loved .code { position: relative; color: var(--biro); margin-left: 4px; }

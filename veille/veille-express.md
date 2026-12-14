@@ -19,7 +19,7 @@ RÈGLES, valables pendant tout le passage
 - Fais tout le passage d'une traite, dans un seul tour : ne t'arrête pas pour faire un point et n'attends pas un agent lancé en arrière-plan. Ton seul message à la personne est le résumé final, une fois le journal clos.
 
 JOURNAL DU PASSAGE
-Pendant tout le passage, note chaque problème en une phrase courte : page injoignable, API en erreur, étape sautée, script en échec. Tu les reporteras à la fin avec `--erreur`.
+Pendant tout le passage, note chaque problème en une phrase courte : page injoignable, API en erreur, étape sautée, script en échec. Tu les reporteras à la fin avec `--erreur`. Ne compte pas comme problème un passage plus tardif que prévu (l'ordinateur était éteint) ni un cv.txt absent (il est facultatif).
 Si tu dois t'arrêter avant la fin, lance quand même `python3 app/journal.py fin express --nouvelles 0 --erreur "<raison courte>"` avant de t'arrêter.
 
 ÉTAPES

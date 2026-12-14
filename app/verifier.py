@@ -10,7 +10,9 @@
   retiree    404 ou 410, poste absent de l'API, ou page qui dit « plus disponible »
   inconnu    accès refusé (403, connexion requise), délai dépassé, page muette
 
-Pour les sites carrière connus, l'API publique fait foi (Ashby, Greenhouse, Lever).
+Pour les sites carrière connus, l'API publique fait foi (Ashby, Greenhouse, Lever, Workday).
+Les annonces d'un même site sont lues l'une après l'autre, et une réponse 429 (trop de
+requêtes) est retentée après la pause que le site demande.
 Ne lit que des pages publiques ; n'envoie rien, ne remplit aucun formulaire.
 
   python3 app/verifier.py            vérifie les offres qui ne sont pas closes, affiche un résumé
@@ -22,17 +24,22 @@ from __future__ import annotations
 import json
 import re
 import sys
+import time
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from affinite import load_json, write_json  # noqa: E402
 from chemins import EN_LIGNE, OFFRES  # noqa: E402
 UA = "Mozilla/5.0 (X11; Linux x86_64) Filon/1.0 (verification d'annonces)"
 TIMEOUT = 15
+RETRIES = 2          # after a 429 or 503
+MAX_WAIT = 30        # seconds, whatever Retry-After asks
+SPACING = 1.0        # seconds between two requests to the same site
 GONE_TEXT = re.compile(
     r"no longer (available|accepting|open)|position (has been )?(filled|closed)|job (is )?(not found|closed|expired)"
     r"|this job (has|is) (expired|closed)|n['’]est plus (disponible|en ligne|active)|offre (expirée|clôturée|pourvue|n'existe plus)"
@@ -41,16 +48,30 @@ GONE_TEXT = re.compile(
 )
 
 
+def retry_after(value: str | None, attempt: int) -> float:
+    """Seconds to wait before trying again: the site's Retry-After when it gives a number, else 10 s, 20 s."""
+    try:
+        wait = float(value or "")
+    except ValueError:
+        wait = 10.0 * (attempt + 1)
+    return min(max(wait, 1.0), MAX_WAIT)
+
+
 def fetch(url: str, limit: int = 600_000) -> tuple[int, str]:
     """limit: a page is read in part (the « no longer available » text is near the top), an API answer whole."""
     req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept-Language": "fr,en;q=0.8"})
-    try:
-        with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
-            return r.status, r.read(limit).decode("utf-8", "replace")
-    except urllib.error.HTTPError as e:
-        return e.code, ""
-    except Exception as e:  # timeout, DNS, TLS
-        return 0, type(e).__name__
+    for attempt in range(RETRIES + 1):
+        try:
+            with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+                return r.status, r.read(limit).decode("utf-8", "replace")
+        except urllib.error.HTTPError as e:
+            if e.code in (429, 503) and attempt < RETRIES:
+                time.sleep(retry_after(e.headers.get("Retry-After"), attempt))
+                continue
+            return e.code, ""
+        except Exception as e:  # timeout, DNS, TLS
+            return 0, type(e).__name__
+    return 0, "trop d'essais"
 
 
 def via_api(url: str) -> tuple[str, str] | None:
@@ -79,6 +100,13 @@ def via_api(url: str) -> tuple[str, str] | None:
     if m:
         code, _ = fetch(f"https://api.lever.co/v0/postings/{m[1]}/{m[2]}")
         return {200: ("en_ligne", "API Lever"), 404: ("retiree", "absente de l'API Lever")}.get(code, silent)
+    m = re.match(r"https://(([^./]+)\.wd\d+\.myworkdayjobs\.com)/(?:[a-z]{2}-[A-Z]{2}/)?([^/?#]+)/job/([^?#]+)", url)
+    if m:
+        host, tenant, site, path = m.groups()
+        code, _ = fetch(f"https://{host}/wday/cxs/{tenant}/{site}/job/{path.rstrip('/')}")
+        if code == 429:
+            return ("inconnu", "l'API Workday limite les requêtes (429)")
+        return {200: ("en_ligne", "API Workday"), 404: ("retiree", "absente de l'API Workday")}.get(code, silent)
     return None
 
 
@@ -104,11 +132,29 @@ def open_offers() -> list[dict]:
     return [r for r in read_csv(OFFRES)[1] if status_of(r.get("statut", "")) != "clos"]
 
 
+def check_all(urls: list[str]) -> list[dict]:
+    """Sites in parallel, but one request at a time on each site: four offers on the same
+    career site, asked at once, are what made Workday answer 429."""
+    by_host: dict[str, list[int]] = {}
+    for i, url in enumerate(urls):
+        by_host.setdefault(urlsplit(url).netloc.lower(), []).append(i)
+    results: list[dict] = [{}] * len(urls)
+
+    def one_site(indexes: list[int]) -> None:
+        for n, i in enumerate(indexes):
+            if n:
+                time.sleep(SPACING)
+            results[i] = check(urls[i])
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(one_site, by_host.values()))
+    return results
+
+
 def run() -> dict:
     offers = open_offers()
     now = datetime.now().isoformat(timespec="seconds")
-    with ThreadPoolExecutor(max_workers=8) as pool:
-        results = list(pool.map(lambda r: check(r.get("url", "").strip()), offers))
+    results = check_all([r.get("url", "").strip() for r in offers])
     previous = load_json(EN_LIGNE, {}).get("offres", {})
     data = {"verifie_le": now, "offres": {}}   # closed offers drop out
     for r, res in zip(offers, results):

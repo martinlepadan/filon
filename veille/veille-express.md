@@ -16,6 +16,7 @@ RÈGLES, valables pendant tout le passage
 - Ne postule à rien, n'envoie aucun message, ne remplis aucun formulaire, ne crée aucun compte et ne te connecte à aucun site : tu prépares, la personne décide. Ne lis que des pages publiques.
 - N'invente rien : aucune offre sans URL que tu as vue, aucune personne, aucune expérience, aucun chiffre. Mets entre crochets ce que tu ne sais pas.
 - Ne modifie pas `donnees/suivi.json`, `donnees/gouts.json`, `donnees/reglages.json` ni `donnees/profil.md`, et ne touche pas au dossier `app/` : ils appartiennent à l'app Filon. Tu les lis seulement.
+- Fais tout le passage d'une traite, dans un seul tour : ne t'arrête pas pour faire un point et n'attends pas un agent lancé en arrière-plan. Ton seul message à la personne est le résumé final, une fois le journal clos.
 
 JOURNAL DU PASSAGE
 Pendant tout le passage, note chaque problème en une phrase courte : page injoignable, API en erreur, étape sautée, script en échec. Tu les reporteras à la fin avec `--erreur`.

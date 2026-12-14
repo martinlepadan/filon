@@ -56,6 +56,8 @@ class Pacing(unittest.TestCase):
         self.assertEqual(verifier.retry_after("600", 0), verifier.MAX_WAIT)
         self.assertEqual(verifier.retry_after(None, 1), 20)
         self.assertEqual(verifier.retry_after("Wed, 21 Oct 2026 07:28:00 GMT", 0), 10)
+        self.assertEqual(verifier.retry_after("nan", 0), 10)
+        self.assertEqual(verifier.retry_after("inf", 1), 20)
 
 
 if __name__ == "__main__":

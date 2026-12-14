@@ -22,6 +22,7 @@ Ne lit que des pages publiques ; n'envoie rien, ne remplit aucun formulaire.
 from __future__ import annotations
 
 import json
+import math
 import re
 import sys
 import time
@@ -53,6 +54,8 @@ def retry_after(value: str | None, attempt: int) -> float:
     try:
         wait = float(value or "")
     except ValueError:
+        wait = math.nan
+    if not math.isfinite(wait):          # « nan » or « inf » would break time.sleep
         wait = 10.0 * (attempt + 1)
     return min(max(wait, 1.0), MAX_WAIT)
 

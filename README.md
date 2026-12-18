@@ -8,9 +8,9 @@ Filon aide à chercher un stage sans s'y noyer. C'est une petite application loc
 - **Rien à installer à part Python.** Le serveur n'utilise que la bibliothèque standard de Python, l'interface est en JavaScript sans dépendance. Il n'y a ni base de données, ni compte, ni Docker.
 - **L'interface est en français**, et pensée pour les stages en France : gratification, durée, niveau demandé, note éthique.
 
-![Le tableau des candidatures, avec la fiche complète d'une offre ouverte à droite](docs/captures/tableau.png)
+![Le tableau des candidatures en colonnes, de A « Nouveau » à F « Clos », sous la ligne « Aujourd'hui » des trois prochaines choses à faire](docs/captures/colonnes.png)
 
-*Les captures montrent des données de démonstration : toutes les structures et les offres sont inventées (voir « Essayer avec la démo »).*
+*Les captures montrent des données de démonstration : toutes les structures et les offres sont inventées (voir « Essayer avec la démo »). Elles se prennent toujours sur la démo, jamais sur tes vraies données : `docs/` part sur GitHub.*
 
 ## Ce que ça fait
 
@@ -34,7 +34,7 @@ Filon aide à chercher un stage sans s'y noyer. C'est une petite application loc
 - **Comparer** deux ou trois offres côte à côte. Filon indique aussi **le reste après loyer**, si tu as indiqué tes loyers, et repère **les doublons** (la même offre publiée sur deux sites) et **les offres republiées** ou en ligne depuis plus de deux mois, parfois déjà pourvues.
 - **Ajouter une offre depuis ton navigateur.** Le favori « ＋ Filon » (dans « Ajouter une offre ») remplit le formulaire depuis la page de l'annonce et garde son texte. Le texte reste lisible si l'annonce est retirée, et la veille s'en sert pour écrire la fiche.
 - **Suivre des entreprises sans IA.** Pour une entreprise qui publie ses offres sur Ashby, Greenhouse, Lever, Workable ou SmartRecruiters, Filon lit directement leur liste et garde celles qui te correspondent. Ça ne consomme rien de ton accès à Claude.
-- **Vérifier que les annonces sont en ligne**, grâce aux API publiques des sites carrière Ashby, Greenhouse et Lever.
+- **Vérifier que les annonces sont en ligne**, grâce aux API publiques des sites carrière Ashby, Greenhouse, Lever et Workday.
 - **Notifications de bureau** pour une offre notée 4 ou 5, une date limite proche, un kit prêt ou une offre repérée chez une entreprise suivie. Le bouton « Ouvrir » mène à la fiche.
 - **Ctrl+K** pour aller à une offre ou lancer une commande. `/` cherche, `j` et `k` passent à la fiche suivante, `1` à `6` changent l'étape.
 
@@ -43,12 +43,22 @@ Filon aide à chercher un stage sans s'y noyer. C'est une petite application loc
 Il faut Python 3.10 ou plus récent. Sous Linux :
 
 ```bash
-git clone <adresse du dépôt> filon
+git clone https://github.com/martinlepadan/filon.git
 cd filon
 ./install.sh
 ```
 
-`install.sh` vérifie ce qui est disponible, crée `donnees/` et ajoute Filon au menu des applications. Avec GTK 4, libadwaita et WebKitGTK 6 (paquets `python3-gi`, `gir1.2-adw-1`, `gir1.2-webkit-6.0`), Filon s'ouvre dans sa propre fenêtre. Sinon, il s'ouvre dans ton navigateur.
+`install.sh` vérifie ce qui est disponible, crée `donnees/` et ajoute Filon au menu des applications. Il ne demande jamais `sudo`. Avec GTK 4, libadwaita et WebKitGTK 6, Filon s'ouvre dans sa propre fenêtre. Sinon, il s'ouvre dans ton navigateur. Le clic droit sur l'icône propose toujours « Ouvrir dans le navigateur ».
+
+| | Fenêtre native | CV en PDF | Notifications |
+|---|---|---|---|
+| Debian, Ubuntu | `python3-gi gir1.2-adw-1 gir1.2-webkit-6.0` | `poppler-utils` | `libnotify-bin` |
+| Fedora | `python3-gobject libadwaita webkitgtk6.0` | `poppler-utils` | `libnotify` |
+| Arch | `python-gobject libadwaita webkitgtk-6.0` | `poppler` | `libnotify` |
+
+Ces paquets sont facultatifs : `install.sh` dit lesquels manquent sur ta distribution. Si la fenêtre native ne trouve plus GTK ou WebKit (après une mise à jour, par exemple), Filon le signale et s'ouvre dans le navigateur.
+
+Dans la fenêtre : Ctrl+F cherche dans la page, Ctrl+P imprime, Ctrl+R recharge, Ctrl+W ferme, Ctrl+plus et Ctrl+moins zooment.
 
 Sans l'installateur, ou sous macOS :
 
@@ -56,7 +66,15 @@ Sans l'installateur, ou sous macOS :
 python3 app/server.py        # puis ouvre http://localhost:8787
 ```
 
-Deux paquets sont facultatifs : `poppler-utils` sert à lire un CV en PDF, `libnotify-bin` à afficher les notifications.
+Sous macOS, le tableau, le tri, les fiches et la veille marchent. Il n'y a ni fenêtre native, ni entrée de menu, ni notifications, et le bouton « Ouvrir » d'une pièce jointe échoue (il passe par `xdg-open`) : ces parties sont propres à Linux. Sous Windows, passe par WSL : le serveur y tourne et le navigateur de Windows l'atteint sur `localhost`.
+
+### Désinstaller
+
+```bash
+./desinstaller.sh
+```
+
+Il retire Filon du menu et efface ce que la fenêtre écrit hors du dossier (`~/.local/share/filon`, `~/.cache/filon` avec le journal du serveur, `~/.config/filon`). Tes données et le code restent : supprime le dossier `filon` toi-même pour tout effacer.
 
 ## Premier lancement
 
@@ -97,10 +115,19 @@ Sans veille, Filon reste utile comme tableau de suivi : le bouton « Ajouter une
 ## Tests
 
 ```bash
-python3 -m unittest discover -s tests -t .
+python3 -m unittest discover -s tests -t . -b   # le serveur, les données, les outils
+node --test tests/js/*.test.mjs                 # le JavaScript de l'interface, sans navigateur (Node 18 ou plus)
 ```
 
-Les tests travaillent dans un dossier temporaire et ne touchent jamais `donnees/`.
+Les tests travaillent dans un dossier temporaire et ne touchent jamais `donnees/`. Les tests JavaScript n'ont aucune dépendance : ils chargent `app/static/` dans Node et vérifient les fonctions sans DOM (dates, tri, filtres, échappement, lecture des annonces).
+
+La fenêtre native a son propre test de bout en bout. Il l'ouvre sur tes données, vérifie que l'app démarre, que les liens partent dans le navigateur et qu'une note tapée juste avant de fermer ou de recharger est enregistrée, puis la referme. Lance-le de préférence sur la démo :
+
+```bash
+FILON_DATA=/tmp/filon-demo VEILLE_PORT=8788 python3 app/fenetre.py --selftest
+```
+
+L'intégration continue (`.github/workflows/tests.yml`) lance à chaque push les tests Python de 3.10 à 3.13, les tests JavaScript, `shellcheck` et une recherche de données personnelles, plus ce test de la fenêtre sur un écran virtuel, à titre indicatif.
 
 ## Projets voisins
 

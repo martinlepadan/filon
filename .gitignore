@@ -7,10 +7,18 @@
 !/DESIGN.md
 !/LICENSE
 !/install.sh
+!/desinstaller.sh
 !/app/
 !/tests/
 !/veille/
+!/.github/
+
+# docs/ : seulement les captures, prises sur la démo (app/demo.py), jamais sur tes vraies données
 !/docs/
+/docs/*
+!/docs/captures/
+/docs/captures/*
+!/docs/captures/*.png
 
 __pycache__/
 *.pyc

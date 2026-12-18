@@ -3,29 +3,27 @@
 /* ==========================================================================
    Filon : le tri façon Tinder
    Les offres pas encore triées passent en pile, une par une.
-   ← non (la fiche est écartée si elle était dans « Nouveau »), → oui, ↑ coup de cœur.
-   Les raisons sont facultatives. L'affinité apprise ne filtre rien : c'est un signal.
+   Flèche gauche : non (la fiche est écartée si elle était dans « Nouveau »), flèche droite : oui, ↑ coup de cœur.
+   Les raisons sont facultatives : elles se cochent sur la carte affichée, avant de choisir. L'affinité apprise ne filtre rien : c'est un signal.
    Une carte sur quatre (selon gouts.json) est une carte d'exploration, montrée sans affinité.
    ========================================================================== */
 
-/** In the order of the refusal question: what a refusal is usually about comes first. */
+/** One fixed order, for a yes as for a no: a key always ticks the same reason (1 Sujet … 0 Éthique). */
 const TRI_REASONS = [
-  { id: "niveau", label: "Niveau demandé" },
-  { id: "dates", label: "Dates" },
-  { id: "duree", label: "Durée" },
-  { id: "paie", label: "Paie" },
-  { id: "lieu", label: "Lieu" },
-  { id: "ethique", label: "Éthique" },
   { id: "sujet", label: "Sujet" },
   { id: "nature", label: "Type de poste" },
   { id: "structure", label: "Structure" },
   { id: "secteur", label: "Secteur" },
+  { id: "paie", label: "Paie" },
+  { id: "lieu", label: "Lieu" },
+  { id: "dates", label: "Dates" },
+  { id: "duree", label: "Durée" },
+  { id: "niveau", label: "Niveau demandé" },
+  { id: "ethique", label: "Éthique" },
 ];
 const REASON_BY_ID = Object.fromEntries(TRI_REASONS.map((r) => [r.id, r]));
-/** After a yes, what was liked comes first. */
-const LIKED_ORDER = ["sujet", "nature", "structure", "secteur", "paie", "lieu", "dates", "duree", "ethique"].map((id) => REASON_BY_ID[id]);
-const reasonsFor = (choice) => (choice === "non" ? TRI_REASONS : LIKED_ORDER);
 const keyOf = (n) => (n === 9 ? "0" : String(n + 1));
+const reasonOfKey = (k) => TRI_REASONS[k === "0" ? 9 : Number(k) - 1];
 const TAG_LABEL = {
   llm: "LLM", agents: "agents", rag: "RAG", evaluation: "évaluation", nlp: "NLP", audio: "audio",
   "ml-recherche": "recherche ML", interpretabilite: "interprétabilité", "robustesse-equite": "robustesse, équité",
@@ -47,7 +45,9 @@ const tri = {
   order: [],        // [{ id, explore }]
   pos: 0,
   done: [],         // ids swiped in this session, for undo
-  last: null,       // { id, choice } of the last swipe, for the reasons bar
+  last: null,       // { id, choice } of the last swipe, for the refusal question
+  pending: new Set(), // reasons ticked on the card on top, sent with its swipe
+  said: "",         // what the last action did, read out with the count
   asking: false,    // after a "non": the question sheet replaces the deck until answered or skipped
   busy: false,
 };
@@ -56,6 +56,11 @@ const tri = {
 function swipes() { return state.data.gouts?.swipes || {}; }
 function affinityOf(id) { return state.data.affinity?.offers?.[id] || null; }
 function pendingOffers() { return items().filter((i) => i.kind === "offre" && i.status !== "clos" && !swipes()[i.id]); }
+/** An offer kept at the sort and still waiting in « Nouveau »: its swipe, or null. For the board's mark. */
+function keptAtTri(item) {
+  const sw = item?.kind === "offre" && item.status === "nouveau" ? swipes()[item.id] : null;
+  return sw && sw.choice !== "non" ? sw : null;
+}
 
 /** Newest first, then by note; every k-th slot goes to the least known or least liked offer. */
 function buildOrder() {
@@ -114,6 +119,22 @@ function tasteStatsHTML() {
 }
 
 /* ---------- rendering (the fiche itself is drawn by fiche.js) ---------- */
+/** The same offer already followed (server: same link, or same structure and a close title). */
+function triDupHTML(item) {
+  const others = (item.doublons || []).map(itemById).filter(Boolean);
+  if (!others.length) return "";
+  const where = (o) => {
+    const sw = swipes()[o.id];
+    if (o.status === "nouveau") return sw ? `${CHOICE_LABEL[sw.choice]} au tri, dans « Nouveau »` : "elle aussi dans la pile";
+    if (o.status === "clos") return `close${entry(o.id).closeReason ? ` (${esc(entry(o.id).closeReason)})` : ""}`;
+    return `déjà en « ${COLUMN_BY_ID[o.status].title} »${sw?.choice === "coeur" ? ", coup de cœur" : ""}`;
+  };
+  const tracked = others.some((o) => o.status !== "nouveau" || swipes()[o.id]);
+  return `<div class="dup-banner tri-dup" role="note"><p><strong>${tracked ? "Déjà suivie ?" : "Doublon possible."}</strong>
+    Même offre que ${others.map((o) => `${state.codes[o.id] ? `<span class="tri-dup-code">${state.codes[o.id]}</span> ` : ""}« ${esc(typo(o.title))} », ${esc(orgShort(o))}, ${where(o)}`).join(" ; ")}.
+    Si c’est la même, écarte celle-ci.</p></div>`;
+}
+
 function triCardHTML(entryRef, depth) {
   const item = itemById(entryRef.id);
   if (!item) return "";
@@ -129,7 +150,7 @@ function triCardHTML(entryRef, depth) {
   if (item.score != null) facts.push(["Note de la veille", `${item.score} sur 5`]);
   const source = f ? `Fiche lue le ${esc(dayLabel(f.lue_le || item.seen))}${f.lisible ? "" : ", d’après les notes de la veille : l’annonce était illisible"}` : "Pas encore de fiche complète : seulement les notes de la veille";
   return `
-    <article class="tri-card" data-id="${item.id}" data-depth="${depth}" ${depth ? 'aria-hidden="true"' : ""}>
+    <article class="tri-card" data-id="${item.id}" data-depth="${depth}" ${depth ? "inert" : ""}>
       <div class="tri-stamp tri-stamp-no" aria-hidden="true">Écartée</div>
       <div class="tri-stamp tri-stamp-yes" aria-hidden="true">Gardée</div>
       <div class="tri-stamp tri-stamp-love" aria-hidden="true">Coup de cœur</div>
@@ -137,6 +158,7 @@ function triCardHTML(entryRef, depth) {
         <div class="tri-card-top">
           ${badge}
         </div>
+        ${triDupHTML(item)}
         <h3 class="tri-card-title">${esc(typo(item.title))}</h3>
         <p class="tri-card-org">${esc(item.org)}</p>
         ${onlineBannerHTML(item)}
@@ -166,8 +188,8 @@ function askHTML() {
       <h3 class="tri-ask-q" id="tri-ask-q">Écartée. Pourquoi ?</h3>
       <p class="tri-ask-sub">${esc(orgShort(item))}, ${esc(typo(item.title))}. Facultatif : la veille s’en sert pour mieux choisir.
         ${spotted.size ? "Le point rouge marque ce que l’annonce dit elle-même." : ""}</p>
-      <div class="tri-ask-list">${reasonsFor("non").map((r, n) => `
-        <button type="button" class="tri-reason big" data-reason="${r.id}" aria-pressed="${chosen.has(r.id)}">
+      <div class="tri-ask-list">${TRI_REASONS.map((r, n) => `
+        <button type="button" class="tri-reason big" data-reason="${r.id}" aria-pressed="${chosen.has(r.id)}" aria-keyshortcuts="${keyOf(n)}">
           <kbd>${keyOf(n)}</kbd>${r.label}${spotted.has(r.id) ? '<span class="tri-spotted" title="Repéré dans l’annonce">•</span>' : ""}
         </button>`).join("")}
       </div>
@@ -183,9 +205,9 @@ function askHTML() {
 function renderTri() {
   const left = tri.order.length - tri.pos;
   const total = tri.order.length;
-  $("#tri-sub").textContent = left
-    ? `${plural(left, "offre à trier", "offres à trier")}${total > left ? `, ${total - left} déjà ${total - left > 1 ? "faites" : "faite"}` : ""}`
-    : "Tout est trié";
+  $("#tri-sub").textContent = (tri.said ? `${tri.said} ` : "") + (left
+    ? `${plural(left, "offre à trier", "offres à trier")}${total > left ? `, ${total - left} déjà ${total - left > 1 ? "faites" : "faite"}` : ""}.`
+    : "Tout est trié.");
   const deck = $("#tri-deck");
   if (tri.asking) {
     deck.innerHTML = askHTML();
@@ -194,7 +216,9 @@ function renderTri() {
     deck.innerHTML = `
       <div class="tri-empty">
         <p class="tri-empty-title">Tout est trié.</p>
-        <p>Les offres gardées restent dans « Nouveau », les écartées sont rangées dans « Clos ». La prochaine veille en apportera d’autres.</p>
+        <p>Les offres gardées restent dans « Nouveau », marquées « gardée », et les écartées sont rangées dans « Clos ».
+          ${keptThisTime().length ? "Passe en « À faire » celles qui te décident : Filon demande alors le kit de candidature à la veille." : "La prochaine veille en apportera d’autres."}</p>
+        ${keptListHTML()}
         <button class="btn primary" type="button" id="tri-finish">Retour au tableau</button>
       </div>`;
     $("#tri-finish").addEventListener("click", closeTri);
@@ -210,17 +234,29 @@ function renderTri() {
   updateTriButton();
 }
 
+/** The offers kept or loved during this session, to move on to « À faire » from the last screen. */
+function keptThisTime() {
+  return tri.done.map(itemById).filter((i) => i && ["oui", "coeur"].includes(swipes()[i.id]?.choice));
+}
+function keptListHTML() {
+  const kept = keptThisTime();
+  if (!kept.length) return "";
+  return `<ul class="tri-kept" aria-label="Gardées pendant ce tri">${kept.map((i) => `
+    <li><span class="grow"><span class="linked-name">${esc(typo(i.title))}</span><br>
+      <span class="linked-sub">${esc(orgShort(i))}, ${CHOICE_LABEL[swipes()[i.id].choice]}${i.status !== "nouveau" ? `, en « ${COLUMN_BY_ID[i.status].title} »` : ""}</span></span>
+      ${i.status === "nouveau" ? `<button class="btn small" type="button" data-tri-move="${i.id}">Passer en À faire</button>` : ""}</li>`).join("")}</ul>`;
+}
+
+/** What decides, ticked on the card on top before choosing: the same keys whatever the choice. */
 function renderReasons() {
   const el = $("#tri-reasons");
-  const last = tri.last && swipes()[tri.last.id];
-  // a "non" already had its own question: the bar is only for what was liked
-  if (!last || tri.asking || last.choice === "non") { el.innerHTML = ""; return; }
-  const item = itemById(tri.last.id);
-  const chosen = new Set(last.reasons || []);
+  const ref = tri.order[tri.pos];
+  if (!tri.open || !ref || tri.asking) { el.innerHTML = ""; return; }
+  const item = itemById(ref.id);
   el.innerHTML = `
-    <p class="tri-reasons-q">Qu’est-ce qui te plaît pour <strong>${esc(orgShort(item))}</strong> ? <span class="muted">facultatif</span></p>
-    <div class="tri-reasons-list">${reasonsFor(last.choice).map((r, n) => `
-      <button type="button" class="tri-reason" data-reason="${r.id}" aria-pressed="${chosen.has(r.id)}"><kbd>${keyOf(n)}</kbd>${r.label}</button>`).join("")}
+    <p class="tri-reasons-q" id="tri-reasons-q">Ce qui décide pour <strong>${esc(orgShort(item))}</strong>, à cocher avant de choisir <span class="muted">(facultatif)</span></p>
+    <div class="tri-reasons-list" role="group" aria-labelledby="tri-reasons-q">${TRI_REASONS.map((r, n) => `
+      <button type="button" class="tri-reason" data-reason="${r.id}" aria-pressed="${tri.pending.has(r.id)}" aria-keyshortcuts="${keyOf(n)}"><kbd>${keyOf(n)}</kbd>${r.label}</button>`).join("")}
     </div>`;
 }
 
@@ -228,7 +264,7 @@ function updateTriButton() {
   const n = pendingOffers().length;
   const b = $("#tri-open");
   b.hidden = !n && !tri.open;
-  $("#tri-badge").textContent = n || "";
+  $("#tri-badge").innerHTML = n ? `${n}<span class="visually-hidden"> ${n > 1 ? "offres" : "offre"} à trier</span>` : "";
 }
 
 /* ---------- actions ---------- */
@@ -239,6 +275,7 @@ async function swipe(choice) {
   if (tri.busy || tri.pos >= tri.order.length) return;
   const ref = tri.order[tri.pos];
   const card = $(`#tri-deck .tri-card[data-id="${ref.id}"]`);
+  const reasons = [...tri.pending];
   tri.busy = true;
   await flushReasons();
   await flyOut(card, choice);
@@ -248,6 +285,12 @@ async function swipe(choice) {
     tri.done.push(ref.id);
     tri.last = { id: ref.id, choice };
     tri.asking = choice === "non";
+    tri.pending = new Set();
+    tri.said = `${orgShort(itemById(ref.id))} : ${CHOICE_LABEL[choice]}.`;
+    if (reasons.length) {
+      try { await swipeApi(ref.id, { reasons }); }
+      catch (err) { toast(`Raisons non enregistrées : ${err.message}`); }
+    }
   } catch (err) {
     toast(`Échec du tri : ${err.message}`);
   }
@@ -275,6 +318,7 @@ async function finishAsk() {
 async function undoSwipe() {
   if (tri.busy || !tri.done.length) return;
   const id = tri.done.pop();
+  const reasons = swipes()[id]?.reasons || [];
   tri.busy = true;
   tri.asking = false;
   clearTimeout(reasonsTimer);
@@ -284,7 +328,9 @@ async function undoSwipe() {
     const at = tri.order.findIndex((e) => e.id === id);
     if (at >= 0) { const [e] = tri.order.splice(at, 1); tri.order.splice(tri.pos - 1, 0, e); }
     tri.pos = Math.max(0, tri.pos - 1);
-    tri.last = tri.done.length ? { id: tri.done[tri.done.length - 1] } : null;
+    tri.last = null;
+    tri.pending = new Set(reasons);   // the card comes back with what had been ticked
+    tri.said = `${orgShort(itemById(id))} : choix annulé.`;
   } catch (err) {
     tri.done.push(id);
     toast(`Échec de l’annulation : ${err.message}`);
@@ -302,15 +348,19 @@ async function flushReasons() {
   await run();
 }
 function toggleReason(reasonId) {
+  if (!tri.asking) {
+    // the card on top: kept locally, sent with its swipe
+    if (tri.pos >= tri.order.length) return;
+    tri.pending.has(reasonId) ? tri.pending.delete(reasonId) : tri.pending.add(reasonId);
+    $(`#tri-reasons [data-reason="${reasonId}"]`)?.setAttribute("aria-pressed", tri.pending.has(reasonId));
+    return;
+  }
   const last = tri.last && swipes()[tri.last.id];
   if (!last) return;
   const set = new Set(last.reasons || []);
   set.has(reasonId) ? set.delete(reasonId) : set.add(reasonId);
   last.reasons = [...set];
-  if (tri.asking) {
-    const b = $(`#tri-deck [data-reason="${reasonId}"]`);
-    if (b) b.setAttribute("aria-pressed", set.has(reasonId));
-  } else renderReasons();
+  $(`#tri-deck [data-reason="${reasonId}"]`)?.setAttribute("aria-pressed", set.has(reasonId));
   const id = tri.last.id;
   const reasons = last.reasons;
   if (reasonsSave && reasonsSave.id !== id) flushReasons();
@@ -382,17 +432,24 @@ function bindDrag(card) {
 
 /* ---------- open / close ---------- */
 let triReturnFocus = null;
+/** The pile is modal: what lies behind it leaves the accessibility tree too, not just the Tab order. */
+function setTriBackground(off) {
+  ["main", ".masthead", "#panel", "#compare-tray"].forEach((sel) => { const el = $(sel); if (el) el.inert = off; });
+}
 function openTri() {
   tri.order = buildOrder();
   tri.pos = 0;
   tri.done = [];
   tri.last = null;
+  tri.pending = new Set();
+  tri.said = "";
   tri.asking = false;
   tri.open = true;
-  triReturnFocus = document.activeElement;
+  triReturnFocus = document.activeElement === document.body ? null : document.activeElement;   // opened with t: back to Trier
   if (state.openId) closePanel();
   $("#tri").hidden = false;
   document.body.classList.add("tri-on");
+  setTriBackground(true);
   renderTri();
   $("#tri-close").focus({ preventScroll: true });
 }
@@ -401,6 +458,7 @@ function closeTri() {
   tri.open = false;
   $("#tri").hidden = true;
   document.body.classList.remove("tri-on");
+  setTriBackground(false);
   updateTriButton();
   renderBoard();
   if (state.view === "stats") renderStats();
@@ -421,12 +479,29 @@ function setupTri() {
     if (!b || b.disabled) return;
     b.dataset.act === "undo" ? undoSwipe() : swipe(b.dataset.act);
   });
-  $("#tri").addEventListener("click", (e) => {   // reason buttons, in the bar or in the refusal question
+  $("#tri").addEventListener("click", async (e) => {   // reason buttons, in the bar or in the refusal question
     const b = e.target.closest("[data-reason]");
     if (b) toggleReason(b.dataset.reason);
+    const move = e.target.closest("[data-tri-move]");
+    if (move && !move.disabled) {
+      move.disabled = true;
+      await moveTo(move.dataset.triMove, "a_faire");
+      const next = $(`#tri [data-tri-move]:not([data-tri-move="${move.dataset.triMove}"])`)?.dataset.triMove;
+      renderTri();
+      (next ? $(`#tri [data-tri-move="${next}"]`) : $("#tri-finish"))?.focus({ preventScroll: true });
+    }
   });
+  // t opens the pile from anywhere, as the Trier button says
   document.addEventListener("keydown", (e) => {
-    if (!tri.open || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key !== "t" || tri.open || e.ctrlKey || e.metaKey || e.altKey || typing() || state.view === "setup"
+        || document.querySelector("dialog[open]") || $("#tri-open").hidden) return;
+    e.preventDefault();
+    openTri();
+  });
+  // Back in the browser leaves the pile too
+  window.addEventListener("popstate", () => { if (tri.open) closeTri(); });
+  document.addEventListener("keydown", (e) => {
+    if (!tri.open || e.ctrlKey || e.metaKey || e.altKey || document.querySelector("dialog[open]")) return;
     const stop = () => { e.preventDefault(); e.stopImmediatePropagation(); };
     if (e.target.matches?.("input, textarea")) {
       // typing the free note: only Enter and Escape mean something
@@ -444,16 +519,13 @@ function setupTri() {
         Backspace: undoSwipe, z: undoSwipe, Escape: closeTri };
       if (keys[e.key]) { stop(); keys[e.key](); return; }
     }
-    if (/^[0-9]$/.test(e.key) && tri.last) {
-      const list = reasonsFor(tri.asking ? "non" : swipes()[tri.last.id]?.choice);
-      const r = list[e.key === "0" ? 9 : Number(e.key) - 1];
-      if (r) { stop(); toggleReason(r.id); }
-    }
+    // a digit always ticks the same reason, on what is shown: the refusal question, or the card on top
+    if (/^[0-9]$/.test(e.key) && (tri.asking || tri.pos < tri.order.length)) { stop(); toggleReason(reasonOfKey(e.key).id); }
   }, true);
   // keep keyboard focus inside the overlay
   $("#tri").addEventListener("keydown", (e) => {
     if (e.key !== "Tab") return;
-    const f = [...$("#tri").querySelectorAll("button:not(:disabled), a[href]")].filter((x) => x.offsetParent);
+    const f = [...$("#tri").querySelectorAll("button:not(:disabled), a[href], input")].filter((x) => x.offsetParent && !x.closest("[inert]"));
     if (!f.length) return;
     if (e.shiftKey && document.activeElement === f[0]) { e.preventDefault(); f[f.length - 1].focus(); }
     else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }

@@ -122,37 +122,58 @@ function openCompare() {
     <thead><tr><th scope="col"><span class="visually-hidden">Critère</span></th>${list.map((i) => `<th scope="col">${esc(orgShort(i))}</th>`).join("")}</tr></thead>
     <tbody>${rows.map(([label, f]) => `<tr><th scope="row">${label}</th>${list.map((i) => `<td>${f(i) || '<span class="muted">—</span>'}</td>`).join("")}</tr>`).join("")}</tbody>
   </table></div>`;
-  $("#compare-dialog").showModal();
+  const dlg = $("#compare-dialog");
+  dlg.showModal();          // the focus goes to « Fermer », next to the title (autofocus)
+  dlg.scrollTop = 0;
+  $("#compare-body .table-wrap").scrollLeft = 0;
 }
 
 /* ---------- add an offer by hand ---------- */
 /** fields, origin: a capture from the browser or an offer found at a followed company (capture.js). */
+/** Without fields, what was typed before (then Annuler or Escape) is still there: the form is only
+    emptied once the offer is added, or by « Tout effacer ». A capture replaces it. */
 function openOfferDialog(fields = null, origin = "") {
   const dlg = $("#offer-dialog");
   if (dlg.open) dlg.close();
-  dlg.querySelector("form").reset();
+  $("#offer-error").textContent = "";
+  if (fields) { clearOfferForm(); fillOfferForm(fields, origin); }
+  dlg.showModal();
+  $("#offer-intitule").focus();
+}
+function clearOfferForm() {
+  $("#offer-form").reset();
   $("#offer-error").textContent = "";
   $("#offer-known").hidden = true;
   $("#offer-ad").open = false;
   $("#offer-ad-state").textContent = "(facultatif)";
   $("#offer-origin").value = "";
-  if (fields) fillOfferForm(fields, origin);
-  dlg.showModal();
-  $("#offer-intitule").focus();
 }
 async function submitOffer(form) {
   const body = Object.fromEntries(new FormData(form).entries());
+  const go = form.querySelector('button[value="ok"]');
+  let res;
+  go.disabled = true;
   try {
-    const res = await api("/api/offre", body);
-    await refresh();                  // the kept ad text and the followed companies change too
-    $("#offer-dialog").close();
-    if (state.view !== "board") showView("board");
-    renderBoard();
-    openPanel(res.id);
-    toast("Offre ajoutée dans « Nouveau »");
+    res = await api("/api/offre", body);
   } catch (err) {
     $("#offer-error").textContent = err.message;
+    return;
+  } finally {
+    go.disabled = false;
   }
+  // the offer exists from here on: never leave the form open, a second click would add it twice
+  $("#offer-dialog").close();
+  clearOfferForm();
+  try {
+    await refresh();                  // the kept ad text and the followed companies change too
+  } catch {
+    toast("Offre ajoutée, mais le tableau n’a pas pu se mettre à jour : recharge la page");
+    return;
+  }
+  if (state.view !== "board") showView("board");
+  renderBoard();
+  openPanel(res.id);
+  toast("Offre ajoutée dans « Nouveau »");
 }
 
 /* ---------- veille status (journal_veille.json, written by app/journal.py) ---------- */
@@ -188,6 +209,29 @@ function renderVeilleBanner() {
 }
 /* ---------- Ctrl+K palette ---------- */
 let paletteSel = 0, paletteList = [];
+/** Lower case and no accents: « envoye » finds « Envoyé ». */
+const fold = (s) => fr(s).normalize("NFD").replace(/\p{M}/gu, "");
+function openKeys() {
+  const dlg = $("#keys-dialog");
+  if (!dlg.open) dlg.showModal();
+}
+/** The next action field of the open card, unfolded if it waits in « Tout le dossier ». */
+function focusNextAction() {
+  const el = $("#next-label");
+  if (!el) return;
+  el.closest("details")?.setAttribute("open", "");
+  el.scrollIntoView({ block: "center" });
+  el.focus({ preventScroll: true });
+}
+/** What can be done to a card from the palette, after its name: « quillon envoyé », « datacolline clore ». */
+function cardActions(i) {
+  const acts = COLUMNS.filter((c) => c.id !== i.status).map((c) => (c.id === "clos"
+    ? { label: "clore…", words: "clore clos fermer", run: () => moveTo(i.id, "clos") }
+    : { label: `passer en ${c.title}`, words: `passer etape ${c.title}`, run: () => moveTo(i.id, c.id) }));
+  acts.push({ label: "prochaine action…", words: "prochaine action date relance", run: () => { openFromLink(i.id); focusNextAction(); } });
+  if (i.kind === "offre") acts.push({ label: compareHas(i.id) ? "retirer de la comparaison" : "comparer", words: "comparer comparaison", run: () => toggleCompare(i.id) });
+  return acts;
+}
 function paletteCommands() {
   const cmds = [
     { label: "Aller à Candidatures", run: () => showView("board") },
@@ -206,17 +250,36 @@ function paletteCommands() {
   ];
   if (!$("#tri-open").hidden) cmds.push({ label: "Ouvrir le tri", run: () => $("#tri-open").click() });
   if (compareIds.length >= 2) cmds.push({ label: `Comparer les ${compareIds.length} offres choisies`, run: openCompare });
+  cmds.push({ label: "Raccourcis clavier", run: openKeys });
   return cmds.map((c) => ({ ...c, kind: "Commande" }));
 }
 function paletteResults(q) {
-  const words = fr(q).split(/\s+/).filter(Boolean);
-  const hit = (text) => words.every((w) => fr(text).includes(w));
+  const words = fold(q).split(/\s+/).filter(Boolean);
+  const hit = (text) => words.every((w) => fold(text).includes(w));
   const cmds = paletteCommands().filter((c) => hit(c.label));
-  const cards = items().filter((i) => hit([i.title, i.org, i.place, i.id].join(" ")))
-    .sort((a, b) => (a.status === "clos") - (b.status === "clos") || rank(a) - rank(b))
-    .slice(0, 30)
-    .map((i) => ({ label: `${orgShort(i)} : ${i.title}`, kind: `${kindLabel(i)}, ${COLUMN_BY_ID[i.status].title}`, run: () => openFromLink(i.id) }));
-  return words.length ? [...cmds, ...cards] : [...cmds, ...cards.slice(0, 8)];
+  const byRank = (a, b) => (a.status === "clos") - (b.status === "clos") || rank(a) - rank(b);
+  const open = (i) => ({ label: `${orgShort(i)} : ${i.title}`, kind: `${kindLabel(i)}, ${COLUMN_BY_ID[i.status].title}`, run: () => openFromLink(i.id) });
+  // two offers at the same structure: the title tells them apart
+  const short = (t) => (t.length > 34 ? `${t.slice(0, 33).trimEnd()}…` : t);
+  const act = (i, a) => ({ label: `${orgShort(i)}, ${short(i.title)} : ${a.label}`, kind: `Action, ${COLUMN_BY_ID[i.status].title}`, run: a.run });
+  if (!words.length) {
+    // nothing typed: the cards of the route first, then the commands
+    const route = items().map((i) => ({ i, n: nextAction(i) })).filter(({ n }) => n)
+      .sort((a, b) => a.n.date.localeCompare(b.n.date)).slice(0, 5).map(({ i }) => open(i));
+    return [...route, ...cmds];
+  }
+  const text = (i) => [i.title, i.org, i.place, i.id].join(" ");
+  // a card named by every word: open it; by some words only, the others naming an action: that action
+  const cards = items().filter((i) => hit(text(i))).sort(byRank).slice(0, 30);
+  const acts = [...items()].sort(byRank).flatMap((i) => {
+    const own = words.filter((w) => fold(text(i)).includes(w));
+    const rest = words.filter((w) => !own.includes(w));
+    if (!own.length || !rest.length) return [];
+    return cardActions(i).filter((a) => rest.every((w) => fold(`${a.label} ${a.words}`).includes(w))).map((a) => act(i, a));
+  }).slice(0, 12);
+  // a single card found: what can be done to it comes right under it
+  const more = cards.length === 1 ? cardActions(cards[0]).map((a) => act(cards[0], a)) : [];
+  return [...acts, ...cmds, ...cards.map(open), ...more];
 }
 function renderPalette() {
   paletteList = paletteResults($("#palette-input").value);
@@ -225,6 +288,9 @@ function renderPalette() {
     <li role="option" id="pal-${n}" aria-selected="${n === paletteSel}" data-pal="${n}"><span>${esc(typo(r.label))}</span><span class="pal-kind">${esc(r.kind)}</span></li>`).join("")
     : `<li class="pal-empty">Rien ne correspond.</li>`;
   $("#palette-input").setAttribute("aria-activedescendant", paletteList.length ? `pal-${paletteSel}` : "");
+  $("#palette-input").setAttribute("aria-expanded", paletteList.length > 0);
+  const said = paletteList.length ? plural(paletteList.length, "résultat", "résultats") : "Rien ne correspond";
+  if ($("#palette-status").textContent !== said) $("#palette-status").textContent = said;
   document.getElementById(`pal-${paletteSel}`)?.scrollIntoView({ block: "nearest" });
 }
 function openPalette() {
@@ -251,7 +317,19 @@ function setupOutils() {
       e.preventDefault();
       openPalette();
     }
+    // ? : every shortcut, from anywhere (not while typing, nor over another dialog)
+    if (e.key === "?" && !e.ctrlKey && !e.metaKey && !e.altKey && !typing() && !document.querySelector("dialog[open]")) {
+      e.preventDefault();
+      openKeys();
+    }
   });
+  $("#keys-btn").addEventListener("click", openKeys);
+  // a search result count, said once the typing stops; the board itself is not a live region
+  const sayCount = debounce(() => {
+    const said = state.query ? `${plural(visibleOrder().length, "fiche", "fiches")} pour « ${state.query} »` : "";
+    if ($("#board-status").textContent !== said) $("#board-status").textContent = said;
+  }, 700);
+  $("#search").addEventListener("input", sayCount);
   $("#palette-input").addEventListener("input", () => { paletteSel = 0; renderPalette(); });
   $("#palette-input").addEventListener("keydown", (e) => {
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -268,6 +346,10 @@ function setupOutils() {
   $("#palette").addEventListener("click", (e) => { if (e.target === $("#palette")) $("#palette").close(); });
 
   document.addEventListener("click", (e) => {
+    // Annuler is a plain button: Enter in a form submits its real action (Ajouter, Clore), never Annuler
+    const cancel = e.target.closest("[data-dialog-cancel]");
+    if (cancel) { cancel.closest("dialog")?.close("cancel"); return; }
+    if (e.target.closest("[data-keys-open]")) { openKeys(); return; }
     const t = e.target.closest("[data-compare], [data-compare-open], [data-compare-clear], [data-add-offer]");
     if (!t) return;
     if (t.dataset.compare) toggleCompare(t.dataset.compare);
@@ -281,9 +363,9 @@ function setupOutils() {
   });
   $("#orgs").addEventListener("click", (e) => { const o = e.target.closest("[data-open]"); if (o) openPanel(o.dataset.open); });
   $("#offer-form").addEventListener("submit", (e) => {
-    if (e.submitter?.value === "cancel") return;
     e.preventDefault();
     submitOffer(e.target);
   });
+  $("#offer-clear").addEventListener("click", () => { clearOfferForm(); $("#offer-intitule").focus(); });
   saveCompare();
 }

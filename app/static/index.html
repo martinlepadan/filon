@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
   <title>Filon</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23c8322d'/%3E%3Cpath d='M9 4.5h15v5.2h-8.6v4.6h7.2v5h-7.2v8.2H9z' fill='%23f6f4ee'/%3E%3C/svg%3E">
   <link rel="preload" href="/fonts/archivo-latin.woff2" as="font" type="font/woff2" crossorigin>
@@ -25,12 +26,15 @@
     <nav class="tabs" aria-label="Vues">
       <button class="tab" data-view="board" aria-current="page">Candidatures</button>
       <button class="tab" data-view="entretiens">Entretiens</button>
-      <button class="tab" data-view="digests">Veille <span class="tab-dot" id="digest-dot" hidden></span></button>
+      <button class="tab" data-view="digests">Veille <span class="tab-dot" id="digest-dot" hidden><span class="visually-hidden">, nouvelle veille</span></span></button>
       <button class="tab" data-view="stats">Statistiques</button>
       <button class="tab" data-view="profil">Profil</button>
-      <button class="tab tri-open" id="tri-open" type="button" hidden>Trier <span class="tri-badge" id="tri-badge"></span></button>
+      <button class="tab tri-open" id="tri-open" type="button" hidden aria-keyshortcuts="t" title="Trier les nouvelles offres (touche t)">Trier <span class="tri-badge" id="tri-badge"></span></button>
     </nav>
-    <button class="icon-btn theme-btn" id="theme-btn" type="button" aria-label="Thème : automatique" title="Thème : automatique"></button>
+    <div class="mast-tools">
+      <button class="icon-btn keys-btn" id="keys-btn" type="button" aria-label="Raccourcis clavier" aria-keyshortcuts="?" title="Raccourcis clavier (?)" aria-haspopup="dialog">?</button>
+      <button class="icon-btn theme-btn" id="theme-btn" type="button" aria-label="Thème : automatique" title="Thème : automatique"></button>
+    </div>
   </header>
 
   <main id="main">
@@ -39,7 +43,7 @@
       <h1 class="visually-hidden" id="board-title">Candidatures</h1>
 
       <div class="veille-banner" id="veille-banner" role="note" hidden></div>
-      <section class="today" id="agenda" aria-labelledby="today-title" aria-live="polite"></section>
+      <section class="today" id="agenda" aria-labelledby="today-title"></section>
 
       <div class="toolbar">
         <label class="search">
@@ -77,12 +81,13 @@
               <span>Montrer les fiches closes</span>
             </label>
             <button class="btn small" type="button" id="filters-reset" hidden>Tout réafficher</button>
-            <p class="hint">Raccourcis : <kbd>Ctrl</kbd> <kbd>K</kbd> pour aller à une fiche, <kbd>/</kbd> pour chercher, <kbd>j</kbd> et <kbd>k</kbd> pour passer d’une fiche à l’autre, <kbd>1</kbd> à <kbd>6</kbd> pour changer d’étape.</p>
+            <p class="hint">Raccourcis : <kbd>Ctrl</kbd> <kbd>K</kbd> pour aller à une fiche, <kbd>/</kbd> pour chercher, <kbd>j</kbd> et <kbd>k</kbd> pour passer d’une fiche à l’autre, <kbd>1</kbd> à <kbd>6</kbd> pour changer d’étape, <kbd>t</kbd> pour trier. <button class="linkish" type="button" data-keys-open>Tous les raccourcis <kbd>?</kbd></button></p>
           </div>
         </details>
         <button class="btn primary add-offer" type="button" data-add-offer>Ajouter une offre</button>
       </div>
 
+      <p class="visually-hidden" id="board-status" role="status"></p>
       <div class="board" id="board"></div>
       <div class="table-view" id="table" hidden></div>
       <div class="orgs" id="orgs" hidden></div>
@@ -110,7 +115,6 @@
         <div class="split-aside">
           <h1 class="section-title" id="ent-title">Entretiens</h1>
           <p class="hint">Les questions qu’on t’a vraiment posées, celles que prévoient les préparations de la veille, les classiques et les tiennes.</p>
-          <div id="ent-next"></div>
           <div class="ent-filters">
             <label class="sort"><span>Afficher</span>
               <select id="ent-etat">
@@ -123,7 +127,7 @@
             <label class="sort"><span>Venant de</span>
               <select id="ent-source">
                 <option value="all">partout</option>
-                <option value="journal">entretiens passés</option>
+                <option value="journal">posées en entretien</option>
                 <option value="preparation">préparations</option>
                 <option value="classique">classiques</option>
                 <option value="perso">les miennes</option>
@@ -135,13 +139,22 @@
           <p class="hint">Une question à la fois, deux minutes pour répondre à voix haute, puis tu notes si elle est prête. Les préparations d’entretien reprennent celles à retravailler.</p>
         </div>
         <div class="ent-main">
+          <section class="ent-block ent-coming" id="ent-coming" aria-labelledby="ent-coming-title">
+            <h2 class="ent-h2" id="ent-coming-title">À venir</h2>
+            <div id="ent-coming-list"></div>
+          </section>
           <div class="ent-practice" id="ent-practice" hidden></div>
-          <form class="row add-row ent-add" id="ent-add">
-            <label class="visually-hidden" for="ent-add-text">Ajouter une question</label>
-            <input type="text" id="ent-add-text" maxlength="500" placeholder="Ajouter une question à préparer…">
-            <button class="btn small" type="submit">Ajouter</button>
-          </form>
-          <ul class="ent-list" id="ent-list"></ul>
+          <section class="ent-block ent-bank" id="ent-bank" aria-labelledby="ent-bank-title">
+            <h2 class="ent-h2" id="ent-bank-title" tabindex="-1">Banque de questions</h2>
+            <p class="ent-count" id="ent-count"></p>
+            <ul class="ent-list" id="ent-list"></ul>
+            <form class="row add-row ent-add" id="ent-add">
+              <label class="visually-hidden" for="ent-add-text">Ajouter une question</label>
+              <input type="text" id="ent-add-text" maxlength="500" placeholder="Une question à laquelle tu veux te préparer…">
+              <button class="btn small" type="submit">Ajouter</button>
+            </form>
+          </section>
+          <p class="visually-hidden" id="ent-live" role="status"></p>
         </div>
       </div>
     </section>
@@ -193,14 +206,14 @@
       <h2 id="close-dialog-title">Pourquoi clore cette fiche ?</h2>
       <fieldset>
         <legend class="visually-hidden">Raison</legend>
-        <label class="radio"><input type="radio" name="reason" value="refus" checked> <span>Refus</span></label>
+        <label class="radio"><input type="radio" name="reason" value="refus" required> <span>Refus</span></label>
         <label class="radio"><input type="radio" name="reason" value="sans suite"> <span>Sans suite</span></label>
         <label class="radio"><input type="radio" name="reason" value="écartée"> <span>Écartée par moi</span></label>
         <label class="radio"><input type="radio" name="reason" value="acceptée"> <span>Acceptée</span></label>
         <label class="radio"><input type="radio" name="reason" value="annonce retirée"> <span>Annonce retirée</span></label>
       </fieldset>
       <div class="dialog-actions">
-        <button class="btn" value="cancel" formnovalidate>Annuler</button>
+        <button class="btn" type="button" data-dialog-cancel>Annuler</button>
         <button class="btn primary" value="ok">Clore</button>
       </div>
     </form>
@@ -218,23 +231,25 @@
     <div class="tri-stage">
       <div class="tri-deck" id="tri-deck"></div>
     </div>
-    <div class="tri-reasons" id="tri-reasons" aria-live="polite"></div>
+    <div class="tri-reasons" id="tri-reasons"></div>
     <div class="tri-actions" id="tri-actions">
-      <button class="tri-btn tri-undo" type="button" data-act="undo" aria-keyshortcuts="Backspace">Revenir <kbd aria-hidden="true">⌫</kbd></button>
-      <button class="tri-btn tri-no" type="button" data-act="non" aria-keyshortcuts="ArrowLeft"><kbd aria-hidden="true">←</kbd> Écarter</button>
+      <button class="tri-btn tri-undo" type="button" data-act="undo" aria-keyshortcuts="z Backspace">Revenir <kbd aria-hidden="true">z</kbd></button>
+      <button class="tri-btn tri-no" type="button" data-act="non" aria-keyshortcuts="ArrowLeft"><kbd aria-hidden="true"><svg class="kbd-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5m6-6-6 6 6 6"/></svg></kbd> Écarter</button>
       <button class="tri-btn tri-love" type="button" data-act="coeur" aria-keyshortcuts="ArrowUp">Coup de cœur <kbd aria-hidden="true">↑</kbd></button>
-      <button class="tri-btn tri-yes" type="button" data-act="oui" aria-keyshortcuts="ArrowRight">Garder <kbd aria-hidden="true">→</kbd></button>
+      <button class="tri-btn tri-yes" type="button" data-act="oui" aria-keyshortcuts="ArrowRight">Garder <kbd aria-hidden="true"><svg class="kbd-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></kbd></button>
     </div>
-    <p class="tri-keys"><kbd>↓</kbd> lit la suite de l’annonce, <kbd>1</kbd> à <kbd>0</kbd> cochent une raison.</p>
+    <p class="tri-keys"><kbd>↓</kbd> lit la suite de l’annonce, <kbd>1</kbd> à <kbd>0</kbd> cochent ce qui décide, toujours la même touche pour la même raison. <button class="linkish" type="button" data-keys-open>Tous les raccourcis <kbd>?</kbd></button></p>
   </section>
 
   <!-- ===== Compare ===== -->
   <div class="compare-tray" id="compare-tray" hidden></div>
   <dialog id="compare-dialog" class="wide" aria-labelledby="compare-title">
     <form method="dialog">
-      <h2 id="compare-title">Comparer</h2>
+      <div class="compare-head">
+        <h2 id="compare-title">Comparer</h2>
+        <button class="btn" value="close" autofocus>Fermer</button>
+      </div>
       <div id="compare-body"></div>
-      <div class="dialog-actions"><button class="btn" value="close">Fermer</button></div>
     </form>
   </dialog>
 
@@ -242,8 +257,8 @@
   <dialog id="offer-dialog" aria-labelledby="offer-title">
     <form method="dialog" id="offer-form" class="offer-form">
       <h2 id="offer-title">Ajouter une offre</h2>
-      <label class="field"><span class="field-label">Intitulé</span><input id="offer-intitule" name="intitule" required maxlength="300"></label>
-      <label class="field"><span class="field-label">Structure</span><input name="structure" required maxlength="300"></label>
+      <label class="field"><span class="field-label">Intitulé <span class="req">(obligatoire)</span></span><input id="offer-intitule" name="intitule" required maxlength="300"></label>
+      <label class="field"><span class="field-label">Structure <span class="req">(obligatoire)</span></span><input name="structure" required maxlength="300"></label>
       <div class="grid-2">
         <label class="field"><span class="field-label">Lieu</span><input name="lieu" maxlength="120"></label>
         <label class="field"><span class="field-label">Durée</span><input name="duree" maxlength="120" placeholder="6 mois, dès mars"></label>
@@ -261,22 +276,66 @@
       <input type="hidden" name="origine" id="offer-origin">
       <div class="offer-known" id="offer-known" hidden></div>
       <p class="form-error" id="offer-error" role="alert"></p>
-      <div class="dialog-actions">
-        <button class="btn" value="cancel" formnovalidate>Annuler</button>
-        <button class="btn primary" value="ok">Ajouter</button>
-      </div>
-      <div class="bookmarklet">
-        <p><strong>Depuis ton navigateur.</strong> Glisse ce bouton dans ta barre de favoris, puis clique dessus sur une page d’annonce : Filon s’ouvre avec ce formulaire déjà rempli et le texte de l’annonce.</p>
-        <div class="row"><a class="btn small" id="bookmarklet" href="#">＋ Filon</a>
+      <details class="bookmarklet">
+        <summary>Ajouter depuis ton navigateur, en un clic</summary>
+        <p>Glisse ce bouton dans ta barre de favoris, puis clique dessus sur une page d’annonce : Filon s’ouvre avec ce formulaire déjà rempli et le texte de l’annonce.</p>
+        <div class="row"><a class="btn small" id="bookmarklet" href="#">+ Filon</a>
           <button class="btn ghost small" type="button" id="bookmarklet-copy">Copier le code du favori</button></div>
+      </details>
+      <div class="dialog-actions offer-actions">
+        <button class="btn ghost small offer-clear" type="button" id="offer-clear">Tout effacer</button>
+        <button class="btn" type="button" data-dialog-cancel>Annuler</button>
+        <button class="btn primary" value="ok">Ajouter</button>
       </div>
     </form>
   </dialog>
 
   <!-- ===== Ctrl+K ===== -->
-  <dialog id="palette" class="palette" aria-label="Aller à">
-    <input id="palette-input" type="text" role="combobox" aria-expanded="true" aria-controls="palette-list" aria-autocomplete="list" placeholder="Une offre, une structure, une commande…" autocomplete="off">
-    <ul id="palette-list" role="listbox"></ul>
+  <dialog id="palette" class="palette" aria-label="Aller à, agir sur une fiche">
+    <input id="palette-input" type="text" role="combobox" aria-expanded="true" aria-controls="palette-list" aria-autocomplete="list" aria-label="Une offre, une structure, une commande" placeholder="Une offre, une commande, ou « quillon envoyé »…" autocomplete="off">
+    <ul id="palette-list" role="listbox" aria-label="Résultats"></ul>
+    <p class="visually-hidden" id="palette-status" role="status"></p>
+  </dialog>
+
+  <!-- ===== Keyboard shortcuts (?) ===== -->
+  <dialog id="keys-dialog" class="keys-dialog" aria-labelledby="keys-title">
+    <form method="dialog">
+      <div class="compare-head">
+        <h2 id="keys-title">Raccourcis clavier</h2>
+        <button class="btn" value="close" autofocus>Fermer</button>
+      </div>
+      <div class="keys-cols">
+        <section>
+          <h3>Partout</h3>
+          <dl class="keys-list">
+            <div><dt><kbd>Ctrl</kbd> <kbd>K</kbd></dt><dd>aller à une fiche, une vue, ou agir sur une fiche (« quillon envoyé »)</dd></div>
+            <div><dt><kbd>?</kbd></dt><dd>cette liste</dd></div>
+            <div><dt><kbd>t</kbd></dt><dd>ouvrir le tri des nouvelles offres</dd></div>
+            <div><dt><kbd>Échap</kbd></dt><dd>fermer la fiche, le dialogue ou le tri</dd></div>
+            <div><dt><kbd>Entrée</kbd></dt><dd>dans un dialogue : valider (Ajouter, Clore)</dd></div>
+          </dl>
+          <h3>Candidatures</h3>
+          <dl class="keys-list">
+            <div><dt><kbd>/</kbd></dt><dd>chercher</dd></div>
+            <div><dt><kbd>j</kbd> <kbd>k</kbd></dt><dd>fiche suivante, précédente</dd></div>
+            <div><dt><kbd>1</kbd> à <kbd>6</kbd></dt><dd>fiche ouverte : la passer à l’étape A à F</dd></div>
+          </dl>
+        </section>
+        <section>
+          <h3>Le tri</h3>
+          <dl class="keys-list">
+            <div><dt><kbd><svg class="kbd-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5m6-6-6 6 6 6"/></svg><span class="visually-hidden">flèche gauche</span></kbd></dt><dd>écarter</dd></div>
+            <div><dt><kbd><svg class="kbd-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg><span class="visually-hidden">flèche droite</span></kbd></dt><dd>garder</dd></div>
+            <div><dt><kbd>↑</kbd></dt><dd>coup de cœur</dd></div>
+            <div><dt><kbd>↓</kbd></dt><dd>lire la suite de l’annonce</dd></div>
+            <div><dt><kbd>1</kbd> à <kbd>0</kbd></dt><dd>cocher ce qui décide pour la carte affichée : 1 sujet, 2 type de poste, 3 structure, 4 secteur, 5 paie, 6 lieu, 7 dates, 8 durée, 9 niveau, 0 éthique</dd></div>
+            <div><dt><kbd>z</kbd></dt><dd>revenir sur le dernier choix (ou la touche d’effacement)</dd></div>
+            <div><dt><kbd>Entrée</kbd></dt><dd>après « Pourquoi ? » : offre suivante</dd></div>
+            <div><dt><kbd>Échap</kbd></dt><dd>finir plus tard</dd></div>
+          </dl>
+        </section>
+      </div>
+    </form>
   </dialog>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>

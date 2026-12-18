@@ -1228,3 +1228,53 @@ dialog.palette { width: min(620px, 94vw); padding: 0; margin-top: 12vh; overflow
 .recap-missing { color: var(--late); font-weight: 650; }
 .recap-edit { margin-left: 8px; font-size: 13.5px; }
 .masthead .tabs [aria-disabled="true"] { opacity: .45; }
+
+/* ---------- lot C: shortcuts, add form, sort, compare (new elements only) ---------- */
+.mast-tools { display: flex; align-items: flex-end; gap: 2px; justify-self: end; }
+.keys-btn { margin-bottom: 8px; font: 700 18px/1 var(--sans); }
+@media (max-width: 760px) {
+  .mast-tools { grid-column: 2; grid-row: 1; }
+  .mast-tools .icon-btn { margin-bottom: 0; }
+}
+.kbd-arrow { width: 1.05em; height: 1.05em; vertical-align: -.2em; stroke-width: 2.2; }
+.hint .linkish { font-size: inherit; color: var(--ink); }
+
+/* the keyboard shortcuts (?) */
+dialog.keys-dialog { width: min(780px, 94vw); }
+.compare-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 14px; }
+.compare-head h2 { margin: 0; }
+.keys-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 4px 32px; }
+.keys-cols h3 { margin: 12px 0 6px; font: 700 14.5px/1.3 var(--sans); color: var(--ink); padding-bottom: 4px; border-bottom: var(--line) solid var(--ink); }
+.keys-list { margin: 0; display: grid; gap: 6px; }
+.keys-list div { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 12px; align-items: baseline; }
+.keys-list dt { white-space: nowrap; }
+.keys-list dd { margin: 0; font-size: 14.5px; line-height: 1.4; color: var(--ink-2); }
+
+/* add an offer: required fields said, actions always in view */
+.req { font-weight: 400; color: var(--ink-2); }
+.offer-actions {
+  position: sticky; bottom: -22px; z-index: 1; margin: 0 -24px -22px; padding: 12px 24px 18px;
+  background: var(--sheet); border-top: 1px solid var(--rule-strong);
+}
+.offer-clear { margin-right: auto; }
+.bookmarklet > summary, .offer-ad > summary { padding: 4px 0; min-height: 28px; cursor: var(--cur-pen); }
+.bookmarklet > summary { font-weight: 700; color: var(--ink); }
+.bookmarklet[open] > summary { margin-bottom: 6px; }
+
+/* the sort: the same offer already followed, the offers kept this time */
+.tri-dup { margin: 0; }
+.tri-dup p { font-size: 14.5px; line-height: 1.45; }
+.tri-dup-code { font-weight: 800; }
+.tri-empty:has(.tri-kept) { max-width: 580px; overflow-y: auto; align-content: safe center; }
+.tri-kept { list-style: none; margin: 6px 0 10px; padding: 0; width: 100%; text-align: left; border-top: var(--line) solid var(--ink); }
+.tri-kept li { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--rule); }
+
+/* followed companies: a title under the view's own h1 */
+.prose .watch-title { font-size: 46px; margin: 0 0 22px; padding: 0; border: 0; }
+.prose .watch-h {
+  font: 800 28px/1.02 var(--sans); font-stretch: 68%; letter-spacing: -.005em;
+  margin: 36px 0 12px; padding-top: 10px; border-top: var(--line) solid var(--ink);
+}
+#tri-reasons:not(:empty) { padding-top: 12px; }   /* clear of the cards stacked under the top one */
+/* followed companies: the lists keep to the column of the text, under the rules of their titles */
+.prose > ul.list { max-width: 56em; padding-left: 0; }   /* the width of the titles’ rule */

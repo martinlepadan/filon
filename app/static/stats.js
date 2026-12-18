@@ -47,7 +47,8 @@ function weekHTML(all) {
   if (!now.sent && before.sent) sentence += ` La semaine d’avant, ${plural(before.sent, "candidature était partie", "candidatures étaient parties")}.`;
   const nextLines = [
     ...coming.map(({ i, n }) => ({ date: n.date, text: `${n.label} : ${orgShort(i)}`, id: i.id })),
-    ...deadlines.map((i) => ({ date: i.deadline, text: `date limite : ${orgShort(i)}, ${i.title}`, id: i.id })),
+    ...deadlines.filter((i) => !coming.some(({ i: c, n }) => c.id === i.id && n.date === i.deadline))   // already the next action
+      .map((i) => ({ date: i.deadline, text: `Date limite : ${orgShort(i)}, ${i.title}`, id: i.id })),
   ].sort((a, b) => a.date.localeCompare(b.date)).slice(0, 8);
   const refusNoFeedback = all.filter((i) => i.kind === "offre" && i.status === "clos" && entry(i.id).closeReason === "refus"
     && !(entry(i.id).journal || []).some((j) => j.coince)

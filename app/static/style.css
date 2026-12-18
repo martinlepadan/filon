@@ -1330,3 +1330,6 @@ dialog.keys-dialog { width: min(780px, 94vw); }
 .week-next .date { color: var(--ink-2); font-variant-numeric: tabular-nums; }
 .week-next a { color: var(--ink); text-underline-offset: 3px; }
 @media (max-width: 760px) { .week-next li { grid-template-columns: 1fr; gap: 0; } }
+/* a heading given the focus when its view opens (so a screen reader starts there) is not a control: no ring */
+:is(h1, h2)[tabindex="-1"]:focus { outline: none; }
+.today-sort-title .count { margin-left: 6px; }

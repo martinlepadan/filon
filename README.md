@@ -18,7 +18,7 @@ Filon aide à chercher un stage sans s'y noyer. C'est une petite application loc
 |---|---|
 | ![Le tri : une offre à la fois, à écarter, garder ou entourer comme coup de cœur](docs/captures/tri.png) | ![Comparer trois offres côte à côte](docs/captures/comparer.png) |
 | **Le tri** : une offre à la fois, avec sa fiche complète. | **Comparer** jusqu'à trois offres, reste après loyer compris. |
-| ![La fiche d'une offre à l'étape « À faire » : le kit de candidature et ce que Filon demande de relire](docs/captures/questions.png) | ![Statistiques : ce qui obtient des réponses et ce que demandent les offres](docs/captures/statistiques.png) |
+| ![La fiche d'une offre à l'étape « À faire » : le kit de candidature et ce que Filon demande de relire](docs/captures/questions.png) | ![Statistiques : la semaine écoulée et les sept prochains jours, puis les fiches, les notes et la rémunération des offres](docs/captures/statistiques.png) |
 | **Les questions au recruteur**, les doublons, et le kit relu par Filon. | **Ce qui obtient des réponses**, et ce que demandent les offres, outil par outil. |
 | ![Entretiens : la banque de questions et l'entraînement chronométré](docs/captures/entretiens.png) | ![Les entreprises suivies et les offres qu'elles viennent de publier](docs/captures/entreprises.png) |
 | **Entretiens** : les questions posées, prévues et classiques, et l'entraînement. | **Les entreprises suivies**, lues sans IA par les API de leurs sites carrière. |

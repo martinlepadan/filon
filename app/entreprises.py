@@ -47,6 +47,7 @@ from xml.etree import ElementTree
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from affinite import load_json, write_json  # noqa: E402
 from chemins import ENTREPRISES, OFFRES, SOURCES  # noqa: E402
+from verrou import verrou  # noqa: E402
 
 # site -> (patterns that give the company's slug, address that lists its offers)
 # Workday's slug is « <host>/<site> », for example « acme.wd3/Careers ».
@@ -520,15 +521,14 @@ def read_all(companies: list[dict], fetch, settings: dict) -> list[tuple]:
 
 def run(fetch=None, settings: dict | None = None, lock=None) -> dict:
     """Read every followed board, note the new matching offers. fetch(url[, json_body]) -> (status, body) for tests.
-    lock: held while the file is read again and written (the app may change it during the reading)."""
-    import contextlib
-
+    lock: held while the file is read again and written (the app may change it during the reading);
+    by default the file lock shared with the app (verrou.py)."""
     import reglages
     settings = settings or reglages.load()
     data = load()
     companies = followed(data)
     results = read_all(companies, fetch or default_fetch, settings)
-    with lock or contextlib.nullcontext():
+    with lock or verrou():
         return _merge(load(), companies, results, settings)
 
 
@@ -600,18 +600,19 @@ def mark(urls: list[str], state: str) -> tuple[list[str], list[str]]:
     -> (marked, unknown)."""
     if state not in ("ecartee", "ajoutee", "nouvelle"):
         raise ValueError(state)
-    data = load()
-    by_norm = {norm_url(u): u for u in data["trouvees"]}
-    done, unknown = [], []
-    for u in urls:
-        key = u if u in data["trouvees"] else by_norm.get(norm_url(u))
-        if key:
-            data["trouvees"][key]["etat"] = state
-            done.append(key)
-        else:
-            unknown.append(u)
-    if done:
-        write_json(ENTREPRISES, data)
+    with verrou():                    # the app may write the same file meanwhile
+        data = load()
+        by_norm = {norm_url(u): u for u in data["trouvees"]}
+        done, unknown = [], []
+        for u in urls:
+            key = u if u in data["trouvees"] else by_norm.get(norm_url(u))
+            if key:
+                data["trouvees"][key]["etat"] = state
+                done.append(key)
+            else:
+                unknown.append(u)
+        if done:
+            write_json(ENTREPRISES, data)
     return done, unknown
 
 
@@ -634,10 +635,11 @@ def main(argv: list[str]) -> int:
             print(f"! inconnue dans entreprises.json : {u}")
         return 0
     if argv[:1] == ["--synchro"]:
-        data = load()
-        n = mark_added(data)
-        if n:
-            write_json(ENTREPRISES, data)
+        with verrou():
+            data = load()
+            n = mark_added(data)
+            if n:
+                write_json(ENTREPRISES, data)
         print(f"{n} offre{'s' if n > 1 else ''} repérée{'s' if n > 1 else ''} désormais dans offres.csv.")
         return 0
     if argv[:1] == ["--detecter"]:
@@ -669,4 +671,9 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    from verrou import VerrouOccupe
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except VerrouOccupe as e:      # the app is writing: the veille tries again in a moment
+        print(f"! {e}", file=sys.stderr)
+        sys.exit(3)

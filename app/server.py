@@ -1421,7 +1421,7 @@ class Handler(BaseHTTPRequestHandler):
             found = entreprises.detect(body["ajouter"]) if isinstance(body["ajouter"], str) else None
             if not found:
                 return self.send_json({"error": "adresse non reconnue : il faut une page carrière Ashby, Greenhouse, Lever, "
-                                                "Workable ou SmartRecruiters"}, 400)
+                                                "Workable, SmartRecruiters, Recruitee, Teamtailor, Welcome Kit ou Workday"}, 400)
             name = body.get("nom") if isinstance(body.get("nom"), str) and body["nom"].strip() else found[1]
             if all((c["ats"], c["slug"].lower()) != (found[0], found[1].lower()) for c in data["entreprises"]):
                 data["entreprises"].append({"nom": " ".join(name.split())[:80], "ats": found[0], "slug": found[1], "ajoutee_le": today})

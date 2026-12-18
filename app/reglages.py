@@ -6,6 +6,7 @@ the period, the places, whether end-of-studies internships are fine. The veille 
 
 from __future__ import annotations
 
+import difflib
 import re
 import unicodedata
 from datetime import date
@@ -315,3 +316,61 @@ def profil_markdown(r: dict, cv_info: dict | None = None) -> str:
               "- **2 :** plusieurs points bloquants.",
               "- **1 :** hors critères (lieu exclu, rémunération sous le seuil, secteur à éviter)."]
     return "\n".join(lines) + "\n"
+
+
+def _section_end(lines: list[str], heading: str) -> int | None:
+    """Index just past the last non-blank line of the section titled `heading`, or None."""
+    if heading not in lines:
+        return None
+    i = lines.index(heading) + 1
+    end = i
+    while i < len(lines) and not lines[i].startswith("## "):
+        if lines[i].strip():
+            end = i + 1
+        i += 1
+    return end
+
+
+def merge_profil(current: str, before: dict, after: dict, cv_info: dict | None = None) -> str:
+    """The profile rewritten from the new settings, keeping what was added by hand or by the veille.
+
+    The lines added to the profile are found against what the old settings wrote, and put back after
+    the same line in the new text (else at the end of the same section, else in a closing section).
+    Lines that were changed rather than added belong to the settings, which win."""
+    fresh = profil_markdown(after, cv_info)
+    old_gen = profil_markdown(before, cv_info).splitlines()
+    cur = current.splitlines()
+    new = fresh.splitlines()
+    added: list[tuple[str | None, str | None, list[str]]] = []      # (line before, its section, added lines)
+    for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, old_gen, cur, autojunk=False).get_opcodes():
+        if op == "insert" or (op == "replace" and j2 - j1 > i2 - i1 and cur[j1:j1 + i2 - i1] == old_gen[i1:i2]):
+            block = cur[j1 + (i2 - i1 if op == "replace" else 0):j2]
+            anchor = cur[j1 + (i2 - i1) - 1] if op == "replace" else (old_gen[i1 - 1] if i1 else None)
+            section = next((x for x in reversed(cur[:j1 + (i2 - i1 if op == "replace" else 0)]) if x.startswith("## ")), None)
+            while block and not block[-1].strip():
+                block.pop()
+            if any(x.strip() for x in block):
+                added.append((anchor, section, block))
+    orphans: list[str] = []
+    for anchor, section, block in reversed(added):          # from the bottom: earlier insertions keep their place
+        label = re.match(r"- \*\*[^*]+\*\*", anchor or "")          # « - **Lieux :** », whose value changed
+        same_label = next((k for k, x in enumerate(new) if label and x.startswith(label[0])), None)
+        if anchor is not None and anchor.strip() and anchor in new:
+            at = new.index(anchor) + 1
+            new[at:at] = block
+        elif same_label is not None:
+            new[same_label + 1:same_label + 1] = block
+        elif section and (end := _section_end(new, section)) is not None:
+            new[end:end] = block
+        else:
+            orphans[:0] = block + [""]
+    if orphans:
+        new += ["", "## Ajouts conservés", "Lignes ajoutées à l'ancien profil, gardées quand il a été réécrit depuis la configuration :", ""]
+        new += orphans
+    tidy: list[str] = []                                    # one blank line around each heading, never two
+    for line in (x.rstrip() for x in new):
+        if line.startswith("#") and tidy and tidy[-1]:
+            tidy.append("")
+        if line or (tidy and tidy[-1]):
+            tidy.append(line)
+    return "\n".join(tidy).rstrip("\n") + "\n"

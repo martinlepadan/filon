@@ -135,6 +135,12 @@ class Api(unittest.TestCase):
         call("/api/reglages", {"reglages": aide.REGLAGES, "regenerer_profil": True})
         self.assertNotEqual((DATA / "profil.md").read_text(), "Mon profil")
         self.assertTrue(any(p.name.startswith("profil-") for p in (DATA / "sauvegardes").iterdir()))
+        with (DATA / "profil.md").open("a", encoding="utf-8") as f:          # the veille adds a section…
+            f.write("\n## Contacts directs\n- Des chercheurs, pas des RH.\n")
+        call("/api/reglages", {"reglages": {**aide.REGLAGES, "lieux": ["Lyon"]}, "regenerer_profil": True})
+        text = (DATA / "profil.md").read_text()
+        self.assertIn("Lyon", text)                                         # …the rewrite follows the settings
+        self.assertIn("## Contacts directs\n- Des chercheurs, pas des RH.", text)   # and keeps it
 
     def test_cv_upload(self):
         doc = BytesIO()

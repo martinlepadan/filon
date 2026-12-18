@@ -106,6 +106,28 @@ class Settings(unittest.TestCase):
         self.assertIn("au moins 1000 € par mois", text)
         self.assertIn("4 mois, de mai à août 2027", text)
 
+    def test_rewritten_profile_keeps_what_was_added(self):
+        import copy
+        before = reglages._merge(reglages.DEFAUTS, aide.REGLAGES)
+        after = copy.deepcopy(before)
+        after["lieux"] = after["lieux"] + ["Lyon"]
+        lines = reglages.profil_markdown(before).splitlines()
+        lieux = next(k for k, x in enumerate(lines) if x.startswith("- **Lieux :**"))
+        lines.insert(lieux + 1, "  - Saclay compte comme Paris.")                       # under a line whose value changes
+        cv_at = lines.index("## CV")
+        lines[cv_at:cv_at] = ["## Contacts directs", "- Des chercheurs, pas des RH.", ""]  # a whole section
+        lines.append("- Une ligne ajoutée tout à la fin.")
+        current = "\n".join(lines) + "\n"
+        self.assertEqual(reglages.merge_profil(current, before, before), current)      # nothing changed: same text
+        out = reglages.merge_profil(current, before, after).splitlines()
+        lieux = next(k for k, x in enumerate(out) if x.startswith("- **Lieux :**"))
+        self.assertIn("Lyon", out[lieux])                                               # the settings win…
+        self.assertEqual(out[lieux + 1], "  - Saclay compte comme Paris.")             # …the additions stay in place
+        self.assertEqual(out[out.index("## Contacts directs") - 1], "")
+        self.assertLess(out.index("## Contacts directs"), out.index("## CV"))
+        self.assertEqual(out[-1], "- Une ligne ajoutée tout à la fin.")
+        self.assertNotIn("\n\n\n", "\n".join(out))                                       # never two blank lines
+
 
 class Duplicates(unittest.TestCase):
     def item(self, id_, title, org="alpha", url=""):

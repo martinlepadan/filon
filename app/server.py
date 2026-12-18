@@ -1352,6 +1352,7 @@ class Handler(BaseHTTPRequestHandler):
         skills = body.get("competences") or []
         if not (isinstance(skills, list) and all(isinstance(x, str) and len(x) <= 80 for x in skills)):
             return self.send_json({"error": "compétences invalides"}, 400)
+        before = reglages.load()
         reglages.save(settings)
         if skills:
             suivi = load_suivi()
@@ -1362,7 +1363,11 @@ class Handler(BaseHTTPRequestHandler):
         if body.get("regenerer_profil") or not PROFIL.exists():
             if PROFIL.exists():
                 sauvegarde.keep_copy(PROFIL)
-            write_text_atomic(PROFIL, reglages.profil_markdown(settings, cv.info()))
+                # what the veille or the person added to the old profile is kept (priorities, contacts, signature…)
+                text = reglages.merge_profil(PROFIL.read_text(encoding="utf-8"), before, settings, cv.info())
+            else:
+                text = reglages.profil_markdown(settings, cv.info())
+            write_text_atomic(PROFIL, text)
             wrote = True
         return self.send_json({"reglages": settings, "periode": reglages.period_label(settings), "profilEcrit": wrote,
                                "skills": load_suivi()["skills"]})

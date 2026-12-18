@@ -143,7 +143,7 @@ function stepFinHTML() {
       ${row("À éviter", r.exclusions.join(", "), "envies")}
     </dl>
     <label class="check"><input type="checkbox" id="s-regen" ${setup.firstTime ? "checked" : ""}>
-      <span>${setup.firstTime ? "Écrire mon profil de recherche à partir de ces réponses" : "Réécrire mon profil de recherche à partir de ces réponses (l’actuel est sauvegardé)"}</span></label>
+      <span>${setup.firstTime ? "Écrire mon profil de recherche à partir de ces réponses" : "Réécrire mon profil de recherche à partir de ces réponses (tes ajouts et ceux de la veille sont gardés, et l’ancien profil est sauvegardé)"}</span></label>
     <details class="advanced"><summary>Réglages avancés</summary>
       <label class="field"><span class="field-label">Horaires de ta veille, affichés dans l’app</span><input type="text" id="s-horaires" value="${esc(r.veille_horaires || "")}" placeholder="lun. et jeu. 9 h"></label>
       <label class="field"><span class="field-label">Dossier de documents à joindre (facultatif)</span><input type="text" id="s-pieces" value="${esc(r.dossier_pieces || "")}" placeholder="/home/toi/Documents/candidatures">

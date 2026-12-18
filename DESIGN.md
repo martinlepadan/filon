@@ -237,7 +237,7 @@ The page is flat print: structure comes from ink lines and from the lighter "she
 
 ## Shapes
 
-Square everywhere (0px radius), including inputs and dialogs that browsers would round. Lines come in three weights: 1.5px ink for outlines of cells, controls and section rules; 1px hairline for row dividers; 3px hall red for the masthead rule. Adjacent cells overlap by one line width (margin-top: -1.5px) so they share a single border, like a printed grid. Empty halls and drop targets use a dashed line. The only curves in the system are the pen's hand strokes.
+Square everywhere (0px radius), including inputs and dialogs that browsers would round. Lines come in three weights: 1.5px ink for outlines of cells, controls and section rules; 1px hairline for row dividers; 3px hall red for the masthead rule. Adjacent cells overlap by one line width (margin-top: -1.5px) so they share a single border, like a printed grid. An empty hall says so in plain grey text, with no frame. The only dashed line is the drop slot, in biro, that appears while a card is held over another hall. The only curves in the system are the pen's hand strokes.
 
 ## Components
 
@@ -254,7 +254,9 @@ Printed and blunt.
 - **State:** selected turns biro (outline doubled with an inset 1px, text bold biro). No pills, no tinted fills.
 
 ### Cards / Containers
-- **Cell:** transparent on newsprint, 1.5px ink outline shared with its neighbour, 9px 11px padding. Content order: table code (condensed), title (650, narrowed), organisation, one meta line, then a hairline and the next step with its date pushed right. Hover lifts to the sheet tone; the current cell gets an inset 2px ink ring.
+- **Cell:** transparent on newsprint, 1.5px ink outline shared with its neighbour, 9px 11px padding, exactly as wide as its hall header. Content order, always the same: a top line (table code on the left, « Contact » after it for a person, the note or priority pushed right), title (650, narrowed), organisation on its own, one meta line (place, pay, type), then a hairline and the next step with its date pushed right. Hover lifts to the sheet tone; the current cell gets an inset 2px ink ring.
+- **Drop slot:** while a card is held over another hall, an empty cell opens at the top of that hall, as wide as the hall and as tall as the card (up to 160px): dashed biro outline on the sheet, « Déposer dans « Relancé » » in biro. The whole strip of the hall, top to bottom, takes the card.
+- **Folds:** secondary material sits under its heading with a small chevron (the veille's bookkeeping sections, the withdrawn ads, the long tail of tools in the stats), one click away and never deleted.
 - **Banners and notes:** 1.5px ink outline (late red for a withdrawn ad), no left stripe, no fill.
 
 ### Inputs / Fields
@@ -267,7 +269,7 @@ Printed and blunt.
 - **View switch:** a segmented control in a 1.5px ink frame with hairline dividers; the active segment fills with ink.
 
 ### Hall header
-A 1.5px ink frame holding a red square with the hall letter (condensed 800 20px), the stage name in condensed title type, and the count in a hairline-separated cell on the right.
+A 1.5px ink frame holding a red square with the hall letter (condensed 800 20px), the stage name in condensed title type, and the count in a hairline-separated cell on the right. The hall scrolls as a whole and its header stays on top, so header and cells always share one width.
 
 ### The pen
 Three hand strokes stored as SVG masks so they take the biro colour of either theme: a loose circle (coup de cœur code, route stops, the sort's decision stamp), a rising strike (closed card title), and a wavering line (the route between stops). They are always biro, always drawn over printed content, never used as decoration.

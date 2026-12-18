@@ -252,22 +252,23 @@ function scoreHTML(item) {
 /** A gap between two facts; the comma is only for screen readers. */
 const SEP = '<span class="sep"><span class="visually-hidden">, </span></span>';
 
-/** Contacts say what they are; offers don't need to, they are most of the board. */
+/** What the card says after its place and pay: the type (alternance, CDI…) and, once closed, why. */
 function kindHTML(item) {
   const bits = [];
-  if (item.kind === "contact") bits.push(`<span class="kind">Contact</span>`);
   if (item.type) bits.push(`<span>${esc(item.type)}</span>`);
   if (item.status === "clos" && entry(item.id).closeReason) bits.push(`<span>${esc(entry(item.id).closeReason)}</span>`);
   return bits.join(SEP);
 }
 const isLoved = (item) => item.kind === "offre" && state.data.gouts?.swipes?.[item.id]?.choice === "coeur";
 
-/** A cell of the catalogue: code, title, structure, then one line of facts and the next thing to do.
+/** A cell of the catalogue, always in the same order: a top line (code; « Contact » and the note
+    on the right), the title, the structure, place and pay, the next thing to do.
     Affinity, links and the rest are in the panel. */
 function cardHTML(item) {
   const n = nextAction(item);
-  const facts = [scoreHTML(item), esc(placeShort(item))];
+  const facts = [esc(placeShort(item))];
   if (item.kind === "offre") facts.push(item.payMin == null ? "paie inconnue" : esc(item.pay));
+  if (kindHTML(item)) facts.push(kindHTML(item));
   const flags = `${onlineHTML(item)}${item.doublons?.length ? `${SEP}<span class="dup-pill" title="Même offre vue ailleurs ? ${esc(item.doublons.join(", "))}">doublon ?</span>` : ""}${repostPillHTML(item)}`;
   const u = n ? urgency(n.date) : "";
   const nextHTML = n
@@ -277,9 +278,13 @@ function cardHTML(item) {
   const code = state.codes[item.id];
   return `
     <article class="card ${item.status === "clos" ? "closed" : ""} ${isLoved(item) ? "loved" : ""} ${state.openId === item.id ? "current" : ""}" data-id="${item.id}">
-      ${code ? `<span class="card-code" aria-hidden="true">${code}</span>` : ""}
-      <h3 class="card-title"><button class="card-open" type="button" aria-expanded="${state.openId === item.id}">${esc(typo(item.title))}</button>${fresh}${isLoved(item) ? '<span class="visually-hidden">, coup de cœur</span>' : ""}</h3>
-      <p class="card-org">${esc(item.org)}${kindHTML(item) ? SEP + kindHTML(item) : ""}</p>
+      <div class="card-top">
+        ${code ? `<span class="card-code" aria-hidden="true">${code}</span>` : ""}${fresh}
+        ${item.kind === "contact" ? '<span class="kind">Contact</span>' : ""}
+        ${scoreHTML(item)}
+      </div>
+      <h3 class="card-title"><button class="card-open" type="button" aria-expanded="${state.openId === item.id}">${esc(typo(item.title))}</button>${isLoved(item) ? '<span class="visually-hidden">, coup de cœur</span>' : ""}</h3>
+      <p class="card-org">${esc(item.org)}</p>
       <div class="card-meta">${facts.filter(Boolean).join(SEP)}${flags}</div>
       ${nextHTML}
     </article>`;
@@ -352,9 +357,9 @@ function renderBoard() {
 /** Columns end at the bottom of the window, whatever wraps above them (agenda, toolbar on two lines):
     only the columns scroll, never the page. */
 function fitColumns() {
-  const body = document.querySelector("#board:not([hidden]) .column-body");
-  if (!body) return;
-  const top = body.getBoundingClientRect().top + window.scrollY;
+  const col = document.querySelector("#board:not([hidden]) .column");
+  if (!col) return;
+  const top = col.getBoundingClientRect().top + window.scrollY;
   const pad = parseFloat(getComputedStyle($("main")).paddingBottom) || 0;
   const set = (h) => document.documentElement.style.setProperty("--col-h", `${Math.max(240, Math.floor(h))}px`);
   let h = window.innerHeight - top - pad - 2;
@@ -459,17 +464,39 @@ function setupDnD() {
   let press = null;   // { card, id, x, y, ghost, col }
   let quietUntil = 0;
   window.addEventListener("click", (e) => { if (performance.now() < quietUntil) { e.stopPropagation(); e.preventDefault(); } }, true);
-  const columnAt = (x, y) => document.elementFromPoint(x, y)?.closest("#board .column") ?? null;
+  /** A column is its whole strip of the board, top to bottom, gaps shared with its neighbours:
+      not just the cards it holds, or a short column would only take a card dropped on its head. */
+  const columnAt = (x, y) => {
+    const r = board.getBoundingClientRect();
+    if (y < r.top || x < r.left || x > r.right) return null;
+    const gap = parseFloat(getComputedStyle(board).columnGap) || 0;
+    return [...board.querySelectorAll(".column")].find((c) => {
+      const cr = c.getBoundingClientRect();
+      return x >= cr.left - gap / 2 && x <= cr.right + gap / 2;
+    }) ?? null;
+  };
+  /** The column under the pointer gets an empty cell at its top, the size of the card in hand:
+      that is where the card goes. Its own column gets nothing, dropping there changes nothing. */
   const mark = (col) => {
+    if (col === press.home) col = null;
     if (press.col === col) return;
-    press.col?.classList.remove("drop");
+    press.col?.classList.remove("is-target");
+    press.slot?.remove();
     press.col = col;
-    col?.classList.add("drop");
+    press.slot = null;
+    if (!col) return;
+    col.classList.add("is-target");
+    const slot = document.createElement("div");
+    slot.className = "drop-slot";
+    slot.style.minHeight = `${Math.min(press.h, 160)}px`;
+    slot.textContent = `Déposer dans « ${col.querySelector(".column-title")?.textContent ?? ""} »`;
+    col.querySelector(".column-body")?.prepend(slot);
+    press.slot = slot;
   };
   const place = (x, y) => { press.ghost.style.transform = `translate(${x - press.w / 2}px, ${y - press.h / 2}px) rotate(-1.5deg)`; };
   const end = (drop) => {
     if (!press) return;
-    const { card, id, ghost, col } = press;
+    const { card, id, ghost, col, slot } = press;
     window.removeEventListener("pointermove", onMove);
     window.removeEventListener("pointerup", onUp);
     window.removeEventListener("pointercancel", onCancel);
@@ -479,7 +506,8 @@ function setupDnD() {
     ghost.remove();
     card.classList.remove("dragging");
     document.body.classList.remove("is-dragging");
-    col?.classList.remove("drop");
+    col?.classList.remove("is-target");
+    slot?.remove();
     quietUntil = performance.now() + 250;   // the release after a drag must not open the card it started on
     if (drop && col) moveTo(id, col.dataset.col);
   };
@@ -510,7 +538,7 @@ function setupDnD() {
     if (e.button !== 0 || !e.isPrimary || press) return;
     const card = e.target.closest(".card[data-id]");
     if (!card || e.target.closest("input, select, textarea, a[href]")) return;
-    press = { card, id: card.dataset.id, x: e.clientX, y: e.clientY, ghost: null, col: null };
+    press = { card, id: card.dataset.id, x: e.clientX, y: e.clientY, ghost: null, col: null, slot: null, home: card.closest(".column") };
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
     window.addEventListener("pointercancel", onCancel);
@@ -761,7 +789,7 @@ function renderPanel() {
       <div>
         <span class="panel-code ${isLoved(item) ? "loved" : ""}"><span class="hall" aria-hidden="true">${col.hall}</span>${code ? `<span class="code" aria-hidden="true">${code}</span>` : ""}<span class="visually-hidden">${col.title}${isLoved(item) ? ", coup de cœur" : ""}</span></span>
         <h2 class="panel-title" id="panel-title">${esc(typo(item.title))}</h2>
-        <p class="panel-sub">${esc(item.org)}${kindHTML(item) ? SEP + kindHTML(item) : ""}</p>
+        <p class="panel-sub">${esc(item.org)}${item.kind === "contact" ? SEP + '<span class="kind">Contact</span>' : ""}${kindHTML(item) ? SEP + kindHTML(item) : ""}</p>
       </div>
       <button class="icon-btn panel-close" type="button" aria-label="Fermer la fiche (Échap)" title="Fermer (Échap)">${icons.close}</button>
     </div>
@@ -948,6 +976,22 @@ function inline(md) {
   }
   return out + emphasis(src.slice(last));
 }
+/** A table too wide to read (the veille's new offers: a dozen columns) becomes one entry per row:
+    note and title first, the structure under it, then the other columns as labelled facts. */
+function wideRows(head, rows) {
+  const find = (re) => head.findIndex((h) => re.test(h.toLowerCase()));
+  const iTitle = Math.max(0, find(/intitul|poste|titre|offre/));
+  const iOrg = find(/structure|entreprise|organisation/);
+  const iNote = find(/^note$/);
+  const empty = (v) => !v || /^[-–—]$/.test(v);
+  return `<div class="wide-rows">${rows.map((r) => {
+    const facts = head.map((h, n) => [h, r[n], n]).filter(([, v, n]) => n !== iTitle && n !== iOrg && n !== iNote && !empty(v));
+    return `<div class="wide-row">
+      <p class="wide-head">${iNote >= 0 && !empty(r[iNote]) ? `<span class="wide-note">${inline(r[iNote])}</span>` : ""}<span><strong>${inline(r[iTitle] || "")}</strong>${iOrg >= 0 && !empty(r[iOrg]) ? `<br><span class="wide-org">${inline(r[iOrg])}</span>` : ""}</span></p>
+      <dl class="wide-facts">${facts.map(([h, v]) => `<div class="${v.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").length > 48 ? "long" : ""}"><dt>${inline(h)}</dt><dd>${inline(v)}</dd></div>`).join("")}</dl>
+    </div>`;
+  }).join("")}</div>`;
+}
 function markdown(src) {
   const lines = src.replace(/\r/g, "").split("\n");
   const out = [];
@@ -967,6 +1011,7 @@ function markdown(src) {
       const cells = (r) => r.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
       const head = cells(rows[0]);
       const body = rows.slice(1).filter((r) => !/^\s*\|?\s*:?-{2,}/.test(r));
+      if (head.length > 6) { out.push(wideRows(head, body.map(cells))); continue; }
       out.push(`<div class="table-wrap"><table><thead><tr>${head.map((c) => `<th>${inline(c)}</th>`).join("")}</tr></thead><tbody>${body.map((r) => `<tr>${cells(r).map((c) => `<td>${inline(c)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`);
       continue;
     }
@@ -1007,6 +1052,45 @@ function plainDigest(text) {
     .replace(/(?<![\w/.-])(\d{4}-\d{2}-\d{2})(?![\w/-]|\.\w)/g, (m, iso) => (iso.slice(0, 4) === todayISO().slice(0, 4) ? shortDate(iso) : dayLabel(iso)))
     .replace(/^(#{1,3} )Vérification express/gm, "$1Veille rapide");
 }
+/** The run that wrote a digest: same day, same kind (express digests end in « _express »). */
+function digestRun(name) {
+  const d = digestDate(name);
+  const task = /express/.test(name) ? "express" : "complete";
+  return [...veilleRuns()].reverse().find((r) => r.tache === task && (r.fin || r.debut || "").slice(0, 10) === d) || null;
+}
+const runBad = (r) => !(r.statut === "ok" || partialRun(r));
+function runLine(r) {
+  const what = r.tache === "express" ? "Veille rapide" : "Veille complète";
+  if (r.statut === "en cours") return `${what}, interrompue`;
+  if (runBad(r)) return `${what}, problème`;
+  const bits = [what, r.nouvelles != null ? plural(r.nouvelles, "nouvelle fiche", "nouvelles fiches") : ""];
+  if (r.erreurs?.length) bits.push(plural(r.erreurs.length, "remarque", "remarques"));
+  return bits.filter(Boolean).join(", ");
+}
+/** Sections of a digest that are bookkeeping: folded under their heading, one click away. */
+const DIGEST_SECONDARY = /doublon|écart|retiré|kits?\b|pages? carrière|illisible|erreur|problème|sources|vues mais|brouillons|entreprises suivies|autres changements|note éthique/i;
+function foldDigest(body, run) {
+  const sections = [];
+  for (const h of body.querySelectorAll(":scope > h2")) {
+    const part = [h];
+    for (let el = h.nextElementSibling; el && el.tagName !== "H2"; el = el.nextElementSibling) part.push(el);
+    sections.push(part);
+  }
+  for (const part of sections) {
+    if (!DIGEST_SECONDARY.test(part[0].textContent)) continue;
+    const fold = document.createElement("details");
+    fold.className = "digest-fold";
+    const sum = document.createElement("summary");
+    part[0].replaceWith(fold);
+    sum.append(part[0]);
+    fold.append(sum, ...part.slice(1));
+  }
+  const told = sections.some((p) => /problème|illisible|erreur/i.test(p[0].textContent));
+  if (run?.erreurs?.length && !told) {
+    body.insertAdjacentHTML("beforeend", `<details class="digest-fold"><summary><h2>Remarques du passage (${run.erreurs.length})</h2></summary>
+      <ul>${run.erreurs.map((e) => `<li>${esc(e)}</li>`).join("")}</ul></details>`);
+  }
+}
 function renderDigestList() {
   const list = $("#digest-list");
   const names = state.data.digests;
@@ -1019,8 +1103,10 @@ function renderDigestList() {
   list.innerHTML = names.map((n) => {
     const d = digestDate(n);
     const fresh = prev && d && d > prev;
+    const run = digestRun(n);
     return `<li><button data-digest="${esc(n)}" aria-current="${state.digest === n}">
-      <span>${d ? esc(fmtLong.format(new Date(d + "T12:00:00"))) : esc(n)}</span>${fresh ? '<span class="new">nouveau</span>' : ""}</button></li>`;
+      <span class="digest-day">${d ? esc(fmtLong.format(new Date(d + "T12:00:00"))) : esc(n)}</span>${fresh ? '<span class="new">nouveau</span>' : ""}
+      ${run ? `<span class="digest-run ${runBad(run) ? "is-late" : ""}">${esc(runLine(run))}</span>` : ""}</button></li>`;
   }).join("");
 }
 async function showDigest(name) {
@@ -1033,7 +1119,10 @@ async function showDigest(name) {
     const res = await fetch(`/api/digest/${encodeURIComponent(name)}`);
     if (!res.ok) throw new Error();
     const text = await res.text();
-    if (state.digest === name) body.innerHTML = markdown(plainDigest(text));       // another digest, or the companies, may have been opened since
+    if (state.digest === name) {        // another digest, or the companies, may have been opened since
+      body.innerHTML = markdown(plainDigest(text));
+      foldDigest(body, digestRun(name));
+    }
   } catch {
     if (state.digest === name) body.innerHTML = "<p>Impossible de lire ce résumé. Vérifie que Filon tourne toujours.</p>";
   }
@@ -1076,9 +1165,11 @@ function renderStats() {
   if (sent.length >= 3) lead.push(`Tu as eu ${plural(answered.length, "réponse", "réponses")}, soit <strong>${Math.round((answered.length / sent.length) * 100)} %</strong> des envois.`);
   else if (sent.length) lead.push("Le taux de réponse s’affichera à partir de trois envois.");
   lead.push(due.length ? `<strong class="is-late">${plural(due.length, "action est due", "actions sont dues")}</strong> aujourd’hui ou en retard.` : "Rien n’est en retard.");
+  const later = sent.length && sent.length < BILAN_MIN
+    ? `<p class="hint">À partir de ${BILAN_MIN} envois, Filon te montrera ce qui obtient des réponses (note, affinité, type de structure, site). Tu en es à ${sent.length}.</p>` : "";
 
   $("#stats").innerHTML = `
-    <p class="stats-lead">${lead.join(" ")}</p>
+    <p class="stats-lead">${lead.join(" ")}</p>${later}
     <div class="charts">
       ${chartHTML("Où en sont les fiches", COLUMNS.map((c) => ({ label: `${c.hall}. ${c.title}`, value: all.filter((i) => i.status === c.id).length })), "Aucune fiche pour l’instant.")}
       ${chartHTML("Offres par note", [5, 4, 3, 2, 1].map((n) => ({ label: `${n} sur 5`, value: offers.filter((o) => o.score === n).length })), "Aucune offre notée par la veille pour l’instant.")}
@@ -1121,8 +1212,7 @@ function answerDelay(item) {
 const BILAN_MIN = 6;
 function bilanHTML(sent, answered) {
   if (sent.length < BILAN_MIN) {
-    return sent.length ? `<section class="needs bilan"><h2>Ce qui obtient des réponses</h2>
-      <p class="hint">À partir de ${BILAN_MIN} envois, Filon compare ici les réponses selon la note de la veille, l’affinité du tri, le type de structure et le site. Tu en es à ${sent.length}.</p></section>` : "";
+    return "";      // said in one line under the summary, not as an empty section
   }
   const got = new Set(answered.map((i) => i.id));
   const interview = (i) => i.status === "discussion" || (entry(i.id).journal || []).length > 0 || entry(i.id).closeReason === "acceptée";
@@ -1218,7 +1308,6 @@ function showView(view, { push = true } = {}) {
     renderOnlineStatus();
     const h = state.data.reglages?.veille_horaires;
     $("#veille-hint").textContent = h ? `La veille passe : ${h}.` : "La veille passe aux horaires de tes tâches planifiées dans Claude Code.";
-    $("#veille-runs").innerHTML = veilleRunsHTML();
     renderWatchStatus();
     if (state.watchOpen) renderWatch();
     else if (!state.digest && state.data.digests.length) showDigest(state.data.digests[0]);

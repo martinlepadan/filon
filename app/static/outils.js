@@ -186,20 +186,6 @@ function renderVeilleBanner() {
       <button class="btn small" type="button" data-add-offer>Ajouter une offre</button>`;
   }
 }
-function veilleRunsHTML() {
-  const runs = veilleRuns().slice(-6).reverse();
-  if (!runs.length) return "";
-  const label = { ok: "terminé", erreur: "problème", "en cours": "en cours ou interrompu" };
-  const task = { express: "Veille rapide", complete: "Veille complète" };
-  return `<h2 class="runs-title">Derniers passages</h2><ul class="runs">${runs.map((r) => {
-    const when = r.fin || r.debut || "";
-    const status = partialRun(r) ? `terminé, ${plural(r.erreurs.length, "remarque", "remarques")}` : label[r.statut] || r.statut;
-    const what = [task[r.tache] || r.tache, status, r.nouvelles != null ? plural(r.nouvelles, "nouvelle fiche", "nouvelles fiches") : ""].filter(Boolean).join(", ");
-    return `<li class="run-${r.statut === "ok" || partialRun(r) ? "ok" : "bad"}"><span class="date">${esc(when ? `${shortDate(when.slice(0, 10))} ${when.slice(11, 16)}` : "")}</span> ${esc(what)}
-      ${r.erreurs?.length ? `<br><span class="hint">${esc(r.erreurs.join(" ; "))}</span>` : ""}</li>`;
-  }).join("")}</ul>`;
-}
-
 /* ---------- Ctrl+K palette ---------- */
 let paletteSel = 0, paletteList = [];
 function paletteCommands() {

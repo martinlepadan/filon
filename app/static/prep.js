@@ -279,12 +279,16 @@ function renderProfilNeeds() {
     </section>`;
 }
 
+/** The tools most asked for; the long tail is one click away. */
+const TOP_TOOLS = 10;
 function besoinsHTML() {
   const b = state.data.besoins;
   if (!b?.n) return "";
   const sk = skills();
   const main = b.stack.filter((s) => s.n >= 2);
+  const top = main.slice(0, TOP_TOOLS), rest = main.slice(TOP_TOOLS);
   const once = b.stack.filter((s) => s.n < 2).map((s) => s.name);
+  const more = rest.length + once.length;
   const cond = (title, counts) => (Object.values(counts).some(Boolean) ? `<section class="chart"><h3>${title}</h3>${bars(Object.entries(counts).map(([label, value]) => ({ label, value })))}</section>` : "");
   const fourMonths = b.duree[b.dureeOk] || 0, endOfStudies = b.niveau[b.niveauFin] || 0;
   const todo = main.filter((s) => sk[s.name] === "travail").map((s) => s.name);
@@ -297,8 +301,12 @@ function besoinsHTML() {
       <div class="needs-cols">
         <div>
           <h3>Outils et compétences cités</h3>
-          <ul class="needs-list plain">${main.map((s) => needsRowHTML(s, b, false)).join("")}</ul>
-          ${once.length ? `<p class="hint">Cités une seule fois : ${esc(once.join(", "))}.</p>` : ""}
+          <ul class="needs-list plain">${top.map((s) => needsRowHTML(s, b, false)).join("")}</ul>
+          ${more ? `<details class="side-fold needs-more">
+            <summary>${plural(more, "autre outil", "autres outils")}</summary>
+            ${rest.length ? `<ul class="needs-list plain">${rest.map((s) => needsRowHTML(s, b, false)).join("")}</ul>` : ""}
+            ${once.length ? `<p class="hint">Cités une seule fois : ${esc(once.join(", "))}.</p>` : ""}
+          </details>` : ""}
         </div>
         <div class="needs-cond">
           ${cond("Durée", b.duree)}
@@ -315,10 +323,15 @@ function renderOnlineStatus() {
   const on = state.data.online || {};
   const gone = items().filter(isGone);
   const when = on.verifie_le ? `Annonces vérifiées le ${dayLabel(on.verifie_le.slice(0, 10))} à ${on.verifie_le.slice(11, 16)}` : "Annonces jamais vérifiées";
-  el.innerHTML = `
-    <p class="hint">${when}${gone.length ? `, <strong class="gone-text">${plural(gone.length, "retirée", "retirées")}</strong>` : ""}.</p>
-    ${gone.length ? `<ul class="gone-list">${gone.map((i) => `<li><button class="linkish" type="button" data-open="${i.id}">${esc(orgShort(i))} : ${esc(i.title)}</button></li>`).join("")}</ul>` : ""}
-    <button class="btn small" type="button" id="verify-now">Vérifier maintenant</button>`;
+  const verify = `<button class="btn small" type="button" id="verify-now">Vérifier maintenant</button>`;
+  el.innerHTML = gone.length
+    ? `<details class="side-fold">
+        <summary><strong class="gone-text">${plural(gone.length, "annonce retirée", "annonces retirées")}</strong></summary>
+        <p class="hint">${when}. À clore dans Candidatures :</p>
+        <ul class="gone-list">${gone.map((i) => `<li><button class="linkish" type="button" data-open="${i.id}">${esc(orgShort(i))} : ${esc(i.title)}</button></li>`).join("")}</ul>
+        ${verify}
+      </details>`
+    : `<p class="hint">${when}.</p>${verify}`;
 }
 
 async function verifyNow(btn) {

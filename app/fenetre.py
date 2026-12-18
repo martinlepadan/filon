@@ -361,7 +361,8 @@ class Filon(Adw.Application):
         if not uri.startswith(BASE):
             return False
         dark = self.dark()
-        view.load_html(f"""<!doctype html><meta charset="utf-8"><meta name="color-scheme" content="{"dark" if dark else "light"}">
+        scheme = "dark" if dark else "light"
+        view.load_html(f"""<!doctype html><meta charset="utf-8"><meta name="color-scheme" content="{scheme}">
             <body style="font:16px system-ui;padding:40px;max-width:560px;background:{PAPER[dark]};color:{INK[dark]}">
             <h1 style="font-weight:600">Filon ne répond pas</h1>
             <p>Le serveur local n'a pas répondu ({GLib.markup_escape_text(error.message)}).</p>

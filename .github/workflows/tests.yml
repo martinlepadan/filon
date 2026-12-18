@@ -1,0 +1,88 @@
+# Vérifie chaque push et chaque pull request : tests Python sur les versions annoncées (3.10 et plus),
+# syntaxe et tests du JavaScript, scripts shell, et aucune donnée personnelle dans le dépôt.
+name: Tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Compilation (attrape une syntaxe trop récente pour cette version)
+        run: python -m compileall -q app tests
+      - name: Tests
+        run: python -m unittest discover -s tests -t . -b
+
+  javascript-et-shell:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Syntaxe JavaScript
+        run: for f in app/static/*.js; do node --check "$f"; done
+      - name: Tests JavaScript
+        run: node --test tests/js/*.test.mjs
+      - name: Scripts shell
+        run: |
+          bash -n install.sh desinstaller.sh app/launch.sh
+          shellcheck install.sh desinstaller.sh app/launch.sh
+
+  donnees-personnelles:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # the whole history, to read the address of every commit
+      - name: Aucun fichier de données suivi
+        run: |
+          bad=$(git ls-files | grep -E '(^|/)donnees/' || true)
+          if [ -n "$bad" ]; then echo "::error::Fichiers de donnees/ suivis par git :"; echo "$bad"; exit 1; fi
+      - name: Aucune adresse email, sauf noreply
+        run: |
+          if git grep -nIE '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}' | grep -viE 'noreply'; then
+            echo "::error::Adresse email dans un fichier suivi"; exit 1
+          fi
+          if git log --format='%ae%n%ce' | sort -u | grep -viE 'noreply'; then
+            echo "::error::Commit signé d'une adresse qui n'est pas noreply"; exit 1
+          fi
+      - name: Aucun numéro de téléphone ni chemin personnel
+        run: |
+          if git grep -nIE '(\+33|\b0)[1-9]([ .-]?[0-9]{2}){4}\b'; then
+            echo "::error::Numéro de téléphone dans un fichier suivi"; exit 1
+          fi
+          # /home/toi/ is the example shown in the setup screen
+          if git grep -nIE '/home/[a-z_][a-z0-9_-]*/|/Users/[A-Za-z]+/' | grep -v '/home/toi/'; then
+            echo "::error::Chemin personnel dans un fichier suivi"; exit 1
+          fi
+
+  # Facultatif : ouvre la vraie fenêtre (GTK 4 + WebKitGTK 6) sur un écran virtuel et lance son auto-test
+  fenetre:
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - name: GTK 4, libadwaita, WebKitGTK 6 et un écran virtuel
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-gi gir1.2-adw-1 gir1.2-webkit-6.0 xvfb
+      - name: Auto-test de la fenêtre sur la démo
+        run: |
+          export FILON_DATA="$(mktemp -d)" VEILLE_PORT=8799
+          /usr/bin/python3 app/demo.py
+          xvfb-run -a /usr/bin/python3 app/fenetre.py --selftest | tee selftest.json
+          grep -q '"note_enregistree": true' selftest.json

@@ -1,0 +1,36 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(python3 app/journal.py:*)",
+      "Bash(python3 app/entreprises.py:*)",
+      "Bash(python3 app/ajouter_offres.py:*)",
+      "Bash(python3 app/affinite.py:*)",
+      "Bash(python3 app/verifier.py:*)",
+      "Bash(python3 app/controle.py:*)",
+      "Bash(python3 app/alerte.py:*)",
+      "WebSearch",
+      "WebFetch",
+      "Edit(./donnees/**)"
+    ],
+    "deny": [
+      "Read(./donnees/pieces/**)",
+      "Read(./donnees/sauvegardes/**)",
+      "Edit(./donnees/pieces/**)",
+      "Edit(./donnees/sauvegardes/**)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|Read|Grep|Glob|Edit|Write|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/garde-fichiers.py\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

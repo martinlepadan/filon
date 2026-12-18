@@ -216,20 +216,34 @@ A monochrome print palette with two inks of meaning: hall red for the catalogue'
 
 **The Two Widths Rule.** Width carries the hierarchy, not extra families: condensed for structure and numbers, normal for reading. Do not add a second typeface.
 
+**No Italic Rule.** Archivo ships here without an italic cut, and the browser must never slant it by hand (`font-synthesis-style: none`). Emphasis (`em`) is set at weight 650; a mention such as « doublon ? » is bold; a tool still to work on is underlined in dots. Characters the subset lacks (← → ⌫, fullwidth ＋) are not used in interface text: use `+`, words, or the SVG icons.
+
 ## Layout
 
 A full-width page with a 28px gutter (16px under 760px) under a sticky masthead: wordmark and period on the left, centered text tabs, a filled « Trier » button, the theme toggle on the right. Below, the Aujourd'hui route: a wavy biro line above the stops, through a pen circle at the head of each one (up to three, in fixed places), running on to the right edge so it stays long however little is planned, a one-line toolbar (search, view switch, Filtres, Ajouter une offre pushed right), then the board.
 
-The board is a six-column grid (five halls at minmax(210px, 1fr) plus Clos) with 14px between halls and zero between cells; each hall scrolls on its own. When the side panel opens (540px, fixed right under the masthead), the main area pads right and the board compresses to six equal columns, hiding cell meta, organisation and counts so only code and title remain. Under 1200px the panel overlays with a lift shadow; under 760px halls become 84vw scroll-snapped columns and tabs scroll horizontally.
+The board is a six-column grid with 12px between halls and zero between cells; each hall scrolls on its own and ends at the bottom of the window. The halls share the width at minmax(140px, 1fr); Clos, folded to its one line, takes half a hall (minmax(100px, .5fr)). All six fit from 1001px up (about 160px a hall at 1024, 212px at 1280). A hall is never cut without a way to reach it: when they no longer fit, the board scrolls sideways, with a thin scrollbar and the next hall peeking in at the edge.
 
-Spacing is a loose 4px-based rhythm: 4, 8, 14, 22 inside components, 28 for page gutters, 44 between major columns in stats and split views. Two-pane views (Veille, Entretiens) use a 250px sticky aside and a fluid main.
+### Responsive rules
+Widths are designed for, in order, 1920, 1440, 1280, 1024, 768 and 390 pixels, and for a 200-400% zoom.
+- **Above 1200px:** the side panel docks right (clamp(440px, 40vw, 540px), 512px at 1280), the main area pads to its left, and the board compresses to six narrow halls (Clos at .7fr) showing only code and title. The route drops the « who » line, and the table view hides its optional columns.
+- **1001-1200px:** the panel still docks, but the board keeps full cells and scrolls sideways in the room left. Opening a cell scrolls it into view.
+- **1080px and under:** the period under the wordmark goes; tabs never wrap.
+- **1000px and under:** halls stop sharing the width (minmax(190px, 1fr), Clos 120px) and scroll sideways with proximity snapping. The panel lays over the page with the lift shadow. The board gets room after its last hall, as wide as the panel, so any hall can be scrolled out from under it. The compare tray hides while a panel is open; the panel has its own « Comparer ».
+- **860px and under:** the masthead takes two lines, wordmark and theme toggle above, tabs below.
+- **760px and under (phone):** 16px gutter, 32px wordmark. « Trier » leaves the tab row for the first line, next to the theme toggle, so it is always in sight. Tabs scroll and fade at the right edge while more lie past it. The route becomes a short list: one stop a line, pen circle then date then what, « Voir les autres » on the title line. Halls are 84vw columns snapped one at a time; the panel takes the whole screen; dialogs pad 16px.
+- **560px high and under (or zoomed 200-400%):** nothing sticks. The masthead scrolls away, halls and tables show all their rows and the page scrolls. In the sort, the card keeps a usable height and the decision buttons follow it in the flow instead of being covered.
+- The toast always sits above the compare tray, never on it.
+
+Spacing is a loose 4px-based rhythm: 4, 8, 14, 22 inside components, 28 for page gutters, 44 between major columns in stats and split views. Two-pane views (Veille, Entretiens) use a 250px sticky aside and a fluid main, stacked under 1200px.
 
 ## Elevation & Depth
 
 The page is flat print: structure comes from ink lines and from the lighter "sheet" tone, never from shadow. Only two things lift: dialogs and the side panel, as sheets taken off the pile. The sort's stacked deck offsets cards by 6px/8px and 12px/16px with no shadow.
 
 ### Shadow Vocabulary
-- **Lift** (`box-shadow: 0 18px 44px rgba(20,20,20,.24), 0 3px 8px rgba(20,20,20,.12)`): dialogs, and the panel when it overlays content under 1200px.
+- **Lift** (`box-shadow: 0 18px 44px rgba(20,20,20,.24), 0 3px 8px rgba(20,20,20,.12)`): dialogs, and the panel when it overlays content (1000px and under).
+- **Backdrop** (`--backdrop`: ink at 38% in light, black at 62% in dark): the veil behind a dialog, dark enough to read in both themes.
 - **Panel edge** (`box-shadow: -14px 0 34px rgba(20,20,20,.14)`): the docked side panel's left edge.
 
 ### Named Rules
@@ -261,8 +275,10 @@ Printed and blunt.
 
 ### Inputs / Fields
 - **Style:** sheet background, 1.5px ink outline, square, 36px high.
-- **Focus:** 2px biro outline offset 1px; the search box shows it on focus-within.
+- **Focus:** 2px biro outline offset 1px; the search box shows it on focus-within. On a cell the ring is drawn over its own border (offset -2px), so the hall never clips it.
 - **Error:** message in late red under the form.
+- **Checkboxes and radios:** drawn in CSS, never left to the engine (WebKitGTK paints native boxes white in dark mode). The box is a 17px square in a 1.5px ink outline on the sheet. A checked checkbox fills with ink and shows a paper tick; a checked radio is the same square with a small filled square inside. Where the box records her own decision (the prep checklist, setup chips), the fill is biro. In forced-colors mode they fall back to the native controls.
+- **Date fields:** an empty date (`.is-empty`, set by the script) shows its placeholder at 35% so it never reads as a date already chosen.
 
 ### Navigation
 - **Tabs:** plain text 15px in grey ink; hover goes to ink; the current tab is bold ink with a 4px ink bar under it. A single filled ink « Trier » button sits after the tabs.
@@ -275,7 +291,7 @@ A 1.5px ink frame holding a red square with the hall letter (condensed 800 20px)
 Three hand strokes stored as SVG masks so they take the biro colour of either theme: a loose circle (coup de cœur code, route stops, the sort's decision stamp), a rising strike (closed card title), and a wavering line (the route between stops). They are always biro, always drawn over printed content, never used as decoration.
 
 ### Side panel
-A 540px lifted sheet docked right with a left ink rule and the panel-edge shadow, slide-in 0.28s on the expo-out ease. Sticky header with hall marker, code and condensed title; facts as a two-column definition list; sections headed in condensed 19px with chevron disclosures.
+A lifted sheet (540px, narrower between 1001 and 1350px, see Responsive rules) docked right with a left ink rule and the panel-edge shadow, slide-in 0.28s on the expo-out ease. Sticky header with hall marker, code and condensed title; facts as a two-column definition list; sections headed in condensed 19px with chevron disclosures.
 
 ## Do's and Don'ts
 

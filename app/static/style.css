@@ -1036,3 +1036,78 @@ dialog.palette { width: min(620px, 94vw); padding: 0; margin-top: 12vh; overflow
 .ent-practice textarea { width: 100%; margin-top: 8px; }
 .ent-practice-actions { flex-wrap: wrap; margin-top: 10px; }
 @media (max-width: 760px) { .ent-q-head { flex-direction: column; gap: 8px; } }
+
+/* lot D2 */
+/* ---------- interviews: what is coming, the bank, the practice on its own ---------- */
+.ent-block + .ent-block, .ent-practice + .ent-block { margin-top: 44px; }
+.ent-h2 { margin: 0 0 4px; padding-bottom: 6px; border-bottom: var(--line) solid var(--ink); font: 800 30px/1.02 var(--sans); font-stretch: 68%; letter-spacing: -.005em; }
+.ent-h2:focus { outline: none; }
+.ent-h2:focus-visible { outline: 2px solid var(--biro); outline-offset: 2px; }
+.ent-coming .empty { margin: 12px 0 0; color: var(--ink-2); }
+.ent-ivs { list-style: none; margin: 0; padding: 0; }
+.ent-iv { padding: 16px 0 14px; border-bottom: 1px solid var(--rule); }
+.ent-iv-head { display: grid; grid-template-columns: minmax(96px, auto) minmax(0, 1fr); gap: 0 18px; align-items: start; }
+.ent-iv-when { margin: 0; font: 800 30px/1 var(--sans); font-stretch: 66%; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ent-iv-when.is-late { color: var(--late); }
+.ent-iv-rel { display: block; margin-top: 4px; font: 400 13.5px/1.3 var(--sans); font-stretch: 100%; color: var(--ink-2); white-space: normal; max-width: 14ch; }
+.ent-iv-what { margin: 0; font-size: 14px; color: var(--ink-2); }
+.ent-iv-title { margin: 2px 0 0; font: 800 24px/1.05 var(--sans); font-stretch: 70%; }
+.ent-iv-title:focus { outline: none; }
+.ent-iv-title:focus-visible { outline: 2px solid var(--biro); outline-offset: 2px; }
+.ent-iv-sub { margin: 2px 0 4px; font: 650 15.5px/1.25 var(--sans); font-stretch: 88%; }
+.ent-iv-id .linkish { font-size: 14px; }
+.ent-iv-after { margin: 12px 0 0; padding: 8px 12px; border: var(--line) solid var(--ink); font-size: 14.5px; }
+.ent-iv-qs { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 12px 0 4px; }
+.ent-iv-qs .hint { margin: 0; }
+.ent-iv-fold { border-top: 1px solid var(--rule); margin-top: 8px; }
+.ent-iv-fold > summary { display: flex; align-items: center; gap: 10px; min-height: 32px; padding: 6px 0; list-style: none; cursor: var(--cur-pen); font-weight: 650; }
+.ent-iv-fold > summary::-webkit-details-marker { display: none; }
+.ent-fold-aside { font-weight: 400; color: var(--ink-2); font-size: 14px; }
+.ent-iv-body { padding: 2px 0 10px 17px; }
+.ent-iv-body > .hint:first-child { margin-top: 0; }
+.ent-iv-doc { max-height: 60vh; overflow-y: auto; }
+.ent-iv-doc h4 { margin: 0 0 8px; font: 800 22px/1.05 var(--sans); font-stretch: 70%; }
+.ent-iv-doc h5 { margin: 16px 0 6px; font: 800 18px/1.1 var(--sans); font-stretch: 72%; }
+.ent-iv-doc h6 { margin: 12px 0 4px; font: 700 15px/1.3 var(--sans); }
+.ent-iv .journal-form { max-width: 640px; }
+.prep-check li li { padding: 0; border-bottom: 0; }   /* tool chips and lessons inside a checklist line */
+.ent-count { margin: 8px 0; font-size: 14px; color: var(--ink-2); }
+.ent-bank .ent-list { margin-bottom: 16px; }
+.ent-bank .ent-add { margin: 0; }
+.ent-alt { font-size: 13.5px; }
+.ent-practice { scroll-margin-top: calc(var(--mh) + 16px); }
+.ent-practice h2.ent-practice-q:focus { outline: none; }
+.ent-practice h2.ent-practice-q:focus-visible { outline: 2px solid var(--biro); outline-offset: 3px; }
+.ent-practice > .field-label { display: block; margin-top: 12px; }
+.ent-reveal-slot { margin-top: 10px; }
+.ent-reveal { padding: 10px 14px; border: var(--line) solid var(--ink); background: var(--paper); }
+.ent-reveal:focus { outline: 2px solid var(--biro); outline-offset: 1px; }
+.ent-reveal-text { margin: 4px 0 6px; font-size: 15px; line-height: 1.5; }
+.ent-reveal .hint { margin: 6px 0 0; }
+.ent-keys { margin: 10px 0 0; font-size: 13.5px; }
+#view-entretiens.is-practicing :is(.ent-coming, .ent-bank, .ent-filters, #ent-train, #ent-train + .hint) { display: none; }
+.ent-etat button { min-width: 6.4em; }
+@media (pointer: coarse) { .ent-iv-fold > summary { min-height: 40px; } }
+@media (max-width: 760px) {
+  .ent-iv-head { grid-template-columns: 1fr; gap: 6px; }
+  .ent-iv-rel { display: inline; margin-left: 8px; }
+}
+
+/* ---------- panel: follow-up and convention, links to the interview tab ---------- */
+.prep-links { flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-top: 12px; }
+.relance .hint, .convention .hint { margin: 0 0 8px; }
+
+/* ---------- profil: the tools, with where you stand, without the stats' bars ---------- */
+.profil-syntax { margin: 6px 0 0; }
+.profil-needs-list { max-width: 720px; }
+.profil-needs-list .needs-row-skill { grid-template-columns: minmax(120px, 1fr) auto auto; }
+.needs-cited { margin: 0; font-size: 13.5px; }
+#profil-needs .needs-toggle button { min-width: 7.6em; }
+.cond-list { list-style: none; margin: 0; padding: 0; }
+@media (max-width: 760px) { .profil-needs-list { max-width: 720px; }
+.profil-needs-list .needs-row-skill { grid-template-columns: minmax(0, 1fr) auto; } .needs-cited { display: none; } }
+
+/* ---------- setup: the recap says what is missing ---------- */
+.recap-missing { color: var(--late); font-weight: 650; }
+.recap-edit { margin-left: 8px; font-size: 13.5px; }
+.masthead .tabs [aria-disabled="true"] { opacity: .45; }

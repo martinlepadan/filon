@@ -1036,3 +1036,22 @@ dialog.palette { width: min(620px, 94vw); padding: 0; margin-top: 12vh; overflow
 .ent-practice textarea { width: 100%; margin-top: 8px; }
 .ent-practice-actions { flex-wrap: wrap; margin-top: 10px; }
 @media (max-width: 760px) { .ent-q-head { flex-direction: column; gap: 8px; } }
+
+/* ---------- lot B: board, panel and routine ---------- */
+/* « nouvelle »: a printed mention on the card's top line, in ink like « doublon ? » */
+.new-word { font-size: 12.5px; font-weight: 700; font-style: italic; color: var(--ink); }
+.t-title .new-word { margin-left: 6px; }
+/* the next step of a card on up to two lines: it is the one thing to do */
+.next.wrap .label { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+/* a search that finds nothing: one sentence above the board */
+.search-note { margin: 0 0 12px; font-size: 15px; color: var(--ink); }
+/* charts are lists: one row per label */
+.bars { list-style: none; margin: 0; padding: 0; }
+/* the step list: its hint, and the button that confirms a step chosen from the keyboard */
+.panel-actions .status-hint { flex-basis: 100%; margin: 0; font-size: 13.5px; }
+/* what the server could not read in the data files */
+.data-errors { margin: 0 0 16px; padding: 10px 14px; border: var(--line) solid var(--late); color: var(--ink); font-size: 14.5px; line-height: 1.5; }
+.data-errors p { margin: 0; }
+.data-errors strong { color: var(--late); }
+.data-errors ul { margin: 4px 0 0; padding-left: 18px; }
+.data-errors summary { margin-top: 4px; cursor: var(--cur-pen); text-decoration: underline; text-underline-offset: 3px; }

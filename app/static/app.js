@@ -15,8 +15,16 @@ const COLUMNS = [
 ];
 const COLUMN_BY_ID = Object.fromEntries(COLUMNS.map((c) => [c.id, c]));
 const FOLLOW_UP_DAYS = 10;
-const AGENDA_DAYS = 7;
+/** After « Fait » on an action while waiting for an answer, the next point comes this many days later. */
+const NEXT_STEP_DAYS = 7;
 const VIEWS = ["board", "entretiens", "digests", "stats", "profil", "setup"];
+const VIEW_TITLES = { board: "Candidatures", entretiens: "Entretiens", digests: "Veille", stats: "Statistiques", profil: "Profil", setup: "Configuration" };
+
+/** The sort is kept as « key:direction » (« pay:-1 »); older saves hold the key alone. */
+function savedSort() {
+  const [key, dir] = String(localStorage.getItem("filon-sort") || "auto").split(":");
+  return { sort: key || "auto", sortDir: dir === "-1" ? -1 : 1 };
+}
 
 const state = {
   data: null,          // server state
@@ -26,15 +34,14 @@ const state = {
   query: "",
   showClosed: false,
   layout: ["table", "orgs"].includes(localStorage.getItem("filon-layout")) ? localStorage.getItem("filon-layout") : "kanban",
-  sort: localStorage.getItem("filon-sort") || "auto",
-  sortDir: 1,
+  ...savedSort(),
   foldedGroups: new Set(["reserve"]),
   openId: null,
   view: "board",
   digest: null,
   watchOpen: false,    // Veille view: the followed companies instead of a digest
   todayOpen: false,    // the whole list under the route of the day
-  codes: {},           // id -> catalogue code (A1…), set by each board render
+  codes: {},           // id -> catalogue code (A1…), set by each board render, whatever the layout
 };
 
 /* ---------- utils ---------- */
@@ -43,11 +50,24 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 /** French typography: no line break before an en dash. */
 const typo = (s) => String(s ?? "").replace(/ – /g, " – ");
 
-function todayISO() { return state.data?.today || new Date().toISOString().slice(0, 10); }
+const pad2 = (n) => String(n).padStart(2, "0");
+/** A local day as ISO, built from its own fields: toISOString goes through UTC and shifts the day
+    around midnight, or all day long east of UTC+12. */
+function isoDay(d) { return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; }
+/** The server's day at the last refresh, moved on by the days the local clock has turned since:
+    a window left open overnight says « today » for the right day, even before it reloads. */
+let todayBase = null;   // { server, local }
+function todayISO() {
+  const local = isoDay(new Date());
+  const server = state.data?.today;
+  if (!server) return local;
+  if (todayBase?.server !== server) todayBase = { server, local };
+  return todayBase.local === local ? server : addDays(server, daysBetween(todayBase.local, local));
+}
 function addDays(iso, n) {
   const d = new Date(iso + "T12:00:00");
   d.setDate(d.getDate() + n);
-  return d.toISOString().slice(0, 10);
+  return isoDay(d);
 }
 function daysBetween(fromISO, toISO) {
   return Math.round((new Date(toISO + "T12:00:00") - new Date(fromISO + "T12:00:00")) / 86400000);
@@ -87,29 +107,96 @@ function debounce(fn, ms) {
 }
 async function flushSaves() { await Promise.allSettled([...pending].map((run) => run())); }
 
-/* ---------- toast with optional undo ---------- */
-let toastTimer;
+/* ---------- toast with optional undo ----------
+   An undo stays 10 s, paused while the pointer or the keyboard is on the toast, and Ctrl+Z
+   reaches it from anywhere outside a text field. Once gone, its button leaves the page. */
+const TOAST_MS = 2600, TOAST_UNDO_MS = 10000;
+let toastTimer, toastUndo = null;
 function toast(msg, undo) {
   const el = $("#toast");
-  el.innerHTML = `<span>${esc(msg)}</span>${undo ? '<button type="button">Annuler</button>' : ""}`;
-  if (undo) {
-    el.querySelector("button").addEventListener("click", async () => {
-      el.classList.remove("show");
-      try { await undo(); toast("Annulé"); } catch (err) { toast(`Échec de l’annulation : ${err.message}`); }
-    }, { once: true });
-  }
+  toastUndo = undo || null;
+  el.innerHTML = `<span>${esc(msg)}</span>${undo ? '<button type="button" aria-keyshortcuts="Control+Z">Annuler <span class="toast-key">(Ctrl+Z)</span></button>' : ""}`;
+  el.querySelector("button")?.addEventListener("click", runUndo, { once: true });
+  const tray = $("#compare-tray");       // never over the compare bar, which sits at the same place
+  el.style.bottom = tray && !tray.hidden ? `${Math.round(tray.getBoundingClientRect().height) + 34}px` : "";
   el.classList.add("show");
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove("show"), undo ? 6000 : 2400);
+  armToast(undo ? TOAST_UNDO_MS : TOAST_MS);
+}
+function armToast(ms) { clearTimeout(toastTimer); toastTimer = setTimeout(hideToast, ms); }
+function hideToast() {
+  const el = $("#toast");
+  if (el.matches(":hover, :focus-within")) return armToast(1500);
+  el.classList.remove("show");
+  toastUndo = null;
+  setTimeout(() => { if (!el.classList.contains("show")) el.innerHTML = ""; }, 300);
+}
+async function runUndo() {
+  const undo = toastUndo;
+  if (!undo) return;
+  toastUndo = null;
+  const lost = $("#toast").contains(document.activeElement);
+  $("#toast").classList.remove("show");
+  try { await undo(); toast("Annulé"); } catch (err) { toast(`Échec de l’annulation : ${err.message}`); }
+  if (lost && !document.activeElement?.closest?.("main, #panel")) $("#status-select")?.focus();
 }
 
-async function api(path, body) {
+/** The server's own message for a failed call ({error: "…"}), whatever key it uses. */
+function serverMessage(data) {
+  const m = data?.error ?? data?.erreur ?? data?.message ?? data?.detail;
+  return typeof m === "string" ? m : typeof m?.message === "string" ? m.message : "";
+}
+/** JSON by default, text with { text: true }. « serveur injoignable » only when nothing answered;
+    a 409 (the files changed under Filon) reloads the state and says so. */
+async function api(path, body, { text = false } = {}) {
   const opts = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
   let res;
   try { res = await fetch(path, opts); } catch { throw new Error("serveur injoignable"); }
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `erreur ${res.status}`);
+  if (text && res.ok) return res.text();
+  const raw = await res.text().catch(() => "");
+  let data = {};
+  try { data = raw ? JSON.parse(raw) : {}; } catch { /* not JSON: an error page */ }
+  if (!res.ok) {
+    const msg = serverMessage(data) || `erreur ${res.status}`;
+    if (res.status === 409) conflictReload(msg);
+    const err = new Error(msg);
+    err.status = res.status;
+    throw err;
+  }
   return data;
+}
+const apiText = (path) => api(path, undefined, { text: true });
+
+let conflictTimer = null;
+function conflictReload(msg) {
+  if (conflictTimer) return;
+  conflictTimer = setTimeout(async () => {
+    try {
+      await reloadState();
+      toast(`${msg.replace(/[.\s]+$/, "")}. Filon a rechargé tes données : vérifie ta dernière modification.`);
+    } catch (err) {
+      toast(`${msg.replace(/[.\s]+$/, "")}. Recharge la page (${err.message}).`);
+    } finally { conflictTimer = null; }
+  }, 60);
+}
+
+/** Copy, or select the text so Ctrl+C does it when the clipboard is refused. */
+async function copyText(text, fallbackEl, done = "Texte copié") {
+  try { await navigator.clipboard.writeText(text); toast(done); }
+  catch { fallbackEl?.select?.(); toast("Texte sélectionné : Ctrl+C pour copier"); }
+}
+
+/** One polite region for what changes without moving the focus (search results, a new view). */
+function announce(text) {
+  let el = $("#sr-status");
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "sr-status";
+    el.className = "visually-hidden";
+    el.setAttribute("role", "status");
+    document.body.append(el);
+  }
+  el.textContent = "";
+  setTimeout(() => { el.textContent = text; }, 30);
 }
 
 const icons = {
@@ -128,6 +215,8 @@ const icons = {
 
 /* ---------- model ---------- */
 function entry(id) { return state.data.suivi.items[id] || {}; }
+/** The entry itself, created if needed: what is typed goes in at once, before the server answers. */
+function localEntry(id) { return (state.data.suivi.items[id] ||= {}); }
 function items() { return state.data.items; }
 function itemById(id) { return items().find((i) => i.id === id); }
 
@@ -212,20 +301,29 @@ const SORTS = {
   lieu: { label: "Lieu", keys: (i) => [fr(placeShort(i)), rank(i)] },
   etape: { label: "Étape", keys: (i) => [stageIndex(i), rank(i), nextDate(i)] },
 };
+/** Words in French order (« Éole » before « Zeta », « 2 » before « 10 »), numbers as numbers. */
+const textOrder = new Intl.Collator("fr", { sensitivity: "base", numeric: true });
+const cmpKey = (x, y) => (typeof x === "string" && typeof y === "string" ? textOrder.compare(x, y) : x < y ? -1 : x > y ? 1 : 0);
 function compare(a, b) {
   const sort = SORTS[state.sort] || SORTS.auto;
   const ka = [...sort.keys(a), fr(a.title)], kb = [...sort.keys(b), fr(b.title)];
   for (let n = 0; n < ka.length; n++) {
-    if (ka[n] < kb[n]) return n === 0 ? -state.sortDir : -1;
-    if (ka[n] > kb[n]) return n === 0 ? state.sortDir : 1;
+    const c = cmpKey(ka[n], kb[n]);
+    if (c) return n === 0 ? c * state.sortDir : c;
   }
   return 0;
 }
 /** Nouveau is split into groups when sorted by note, so a long list stays readable. */
 function grouped(col) { return col === "nouveau" && (state.sort === "auto" || state.sort === "note") && state.sortDir === 1; }
+/** Kept at the sort (« Garder » or « Coup de cœur ») but still in Nouveau: shown above the offers not sorted yet. */
+function isKept(item) {
+  if (typeof keptAtTri === "function") return !!keptAtTri(item);     // tri.js says it when it can
+  return item.status === "nouveau" && item.kind === "offre" && ["oui", "coeur"].includes(state.data.gouts?.swipes?.[item.id]?.choice);
+}
 function columnItems(colId, visible) {
   const list = visible.filter((i) => i.status === colId).sort(compare);
-  return grouped(colId) ? list.sort((a, b) => tier(a) - tier(b) || compare(a, b)) : list;
+  if (grouped(colId)) list.sort((a, b) => tier(a) - tier(b) || compare(a, b));
+  return colId === "nouveau" ? list.sort((a, b) => isKept(b) - isKept(a)) : list;   // stable: the order above stays inside each part
 }
 function tableItems() {
   const list = items().filter((i) => matches(i) && (state.showClosed || i.status !== "clos"));
@@ -260,47 +358,76 @@ function kindHTML(item) {
   return bits.join(SEP);
 }
 const isLoved = (item) => item.kind === "offre" && state.data.gouts?.swipes?.[item.id]?.choice === "coeur";
+/** « gardée »: kept at the sort, still waiting in Nouveau (a coup de cœur already has its circle). */
+function keptHTML(item) {
+  if (!isKept(item) || isLoved(item)) return "";
+  const when = state.data.gouts?.swipes?.[item.id]?.date;
+  return `${SEP}<span class="dup-pill" title="Gardée au tri${when ? ` le ${esc(dayLabel(when))}` : ""}">gardée</span>`;
+}
+/** The word « nouvelle » for what arrived since the last visit: a printed mention, read with the card. */
+const NEW_WORD = '<span class="new-word" title="Arrivée depuis ta dernière visite">nouvelle</span>';
 
 /** A cell of the catalogue, always in the same order: a top line (code; « Contact » and the note
     on the right), the title, the structure, place and pay, the next thing to do.
-    Affinity, links and the rest are in the panel. */
+    Affinity, links and the rest are in the panel. A screen reader hears the title first, then
+    what the top line shows. */
 function cardHTML(item) {
   const n = nextAction(item);
   const facts = [esc(placeShort(item))];
   if (item.kind === "offre") facts.push(item.payMin == null ? "paie inconnue" : esc(item.pay));
   if (kindHTML(item)) facts.push(kindHTML(item));
-  const flags = `${onlineHTML(item)}${item.doublons?.length ? `${SEP}<span class="dup-pill" title="Même offre vue ailleurs ? ${esc(item.doublons.join(", "))}">doublon ?</span>` : ""}${repostPillHTML(item)}`;
+  const flags = `${onlineHTML(item)}${item.doublons?.length ? `${SEP}<span class="dup-pill" title="Même offre vue ailleurs ? ${esc(item.doublons.join(", "))}">doublon ?</span>` : ""}${repostPillHTML(item)}${keptHTML(item)}`;
   const u = n ? urgency(n.date) : "";
   const nextHTML = n
-    ? `<div class="next ${u ? "is-" + u : ""}"><span class="label" title="${esc(n.label)}">${esc(n.label)}</span><span class="when">${relative(n.date)}</span></div>`
+    ? `<div class="next wrap ${u ? "is-" + u : ""}"><span class="label">${esc(n.label)}</span><span class="when">${relative(n.date)}</span></div>`
     : "";
-  const fresh = isNew(item) ? '<span class="new-dot" title="Nouveau depuis ta dernière visite"></span><span class="visually-hidden">, nouveau</span>' : "";
+  const fresh = isNew(item);
+  const said = [fresh ? "nouvelle" : "", item.kind === "contact" ? "contact" : "",
+    item.kind === "offre" ? (item.score != null ? `note ${item.score} sur 5` : "") : item.priority != null ? `priorité ${item.priority}` : ""].filter(Boolean);
   const code = state.codes[item.id];
   return `
     <article class="card ${item.status === "clos" ? "closed" : ""} ${isLoved(item) ? "loved" : ""} ${state.openId === item.id ? "current" : ""}" data-id="${item.id}">
-      <div class="card-top">
-        ${code ? `<span class="card-code" aria-hidden="true">${code}</span>` : ""}${fresh}
+      <div class="card-top" aria-hidden="true">
+        ${code ? `<span class="card-code">${code}</span>` : ""}${fresh ? NEW_WORD : ""}
         ${item.kind === "contact" ? '<span class="kind">Contact</span>' : ""}
         ${scoreHTML(item)}
       </div>
       <h3 class="card-title"><button class="card-open" type="button" aria-expanded="${state.openId === item.id}">${esc(typo(item.title))}</button>${isLoved(item) ? '<span class="visually-hidden">, coup de cœur</span>' : ""}</h3>
+      ${said.length ? `<p class="visually-hidden">${said.join(", ")}</p>` : ""}
       <p class="card-org">${esc(item.org)}</p>
       <div class="card-meta">${facts.filter(Boolean).join(SEP)}${flags}</div>
       ${nextHTML}
     </article>`;
 }
 
-function groupsHTML(colItems) {
-  const open = colItems.find((i) => i.id === state.openId);
-  return GROUPS.map((g, n) => {
-    const list = colItems.filter((i) => tier(i) === n);
-    if (!list.length) return "";
-    const isOpen = !state.foldedGroups.has(g.id) || (open && tier(open) === n);
-    return `<details class="group" data-group="${g.id}" ${isOpen ? "open" : ""}>
-      <summary class="group-head" title="${esc(g.hint)}"><span>${g.title}</span><span class="group-count">${list.length}</span></summary>
+function groupHTML(id, title, hint, list, forceOpen) {
+  const isOpen = !state.foldedGroups.has(id) || forceOpen || list.some((i) => i.id === state.openId);
+  return `<details class="group" data-group="${id}" ${isOpen ? "open" : ""}>
+      <summary class="group-head" title="${esc(hint)}"><span>${title}</span><span class="group-count">${list.length}</span></summary>
       <div class="group-body">${list.map(cardHTML).join("")}</div>
     </details>`;
+}
+function groupsHTML(colItems) {
+  return GROUPS.map((g, n) => {
+    const list = colItems.filter((i) => tier(i) === n);
+    return list.length ? groupHTML(g.id, g.title, g.hint, list) : "";
   }).join("");
+}
+/** Nouveau: the offers kept at the sort first, then those not sorted yet (in groups when long). */
+function nouveauHTML(colItems) {
+  const kept = colItems.filter(isKept), rest = colItems.filter((i) => !isKept(i));
+  const long = grouped("nouveau") && rest.length > 6;
+  if (!kept.length) return long ? groupsHTML(rest) : rest.map(cardHTML).join("");
+  return groupHTML("kept", "Gardées au tri", "Offres gardées au tri, pas encore passées en « À faire »", kept)
+    + (!rest.length ? "" : long ? groupsHTML(rest) : groupHTML("untriaged", "Pas encore triées", "Offres que le tri n’a pas encore vues", rest));
+}
+
+/** The table codes follow the order of each column over every card, filters left aside, in every
+    layout: a code says where the card stands, not where the search put it. */
+function computeCodes() {
+  state.codes = {};
+  const all = items();
+  COLUMNS.forEach((col) => columnItems(col.id, all).forEach((i, n) => { state.codes[i.id] = `${col.hall}${n + 1}`; }));
 }
 
 /** How many filters hide cards right now, written on the menu button. */
@@ -310,33 +437,71 @@ function renderFilterCount() {
   $("#filters-reset").hidden = !n;
 }
 
+/** A search or a filter hides cards: the empty columns then say « Aucun résultat », not « Glisse une carte ici ». */
+const isFiltered = () => !!state.query || state.kind !== "all" || state.pay !== "all";
+
+/** The focus on a card or a row comes back to the same card once the board is drawn again. */
+function keepBoardFocus() {
+  const a = document.activeElement;
+  const holder = a?.closest?.("#board [data-id], #table tr[data-id]");
+  if (!holder) return () => {};
+  const sel = `[data-id="${CSS.escape(holder.dataset.id)}"] ${a.classList.contains("row-open") ? ".row-open" : ".card-open"}`;
+  return () => { if (!document.contains(a)) document.querySelector(sel)?.focus({ preventScroll: true }); };
+}
+
 function renderBoard() {
+  const refocus = keepBoardFocus();
+  computeCodes();
   renderFilterCount();
   const table = state.layout === "table", orgs = state.layout === "orgs";
   $("#board").hidden = table || orgs;
   $("#table").hidden = !table;
   $("#orgs").hidden = !orgs;
   renderVeilleBanner();
-  if (table) { renderTable(); renderAgenda(); return; }
-  if (orgs) { renderOrgs(); renderAgenda(); return; }
+  if (table) renderTable();
+  else if (orgs) renderOrgs();
+  else renderColumns();
+  renderSearchNote();
+  renderAgenda();
+  refocus();
+}
+
+/** With a search or a filter: one sentence above the board when nothing matches, and the number
+    of cards found said to a screen reader when it changes. */
+let lastFound = "";
+function renderSearchNote() {
+  let note = $("#search-note");
+  if (!note) {
+    note = document.createElement("p");
+    note.id = "search-note";
+    note.className = "search-note";
+    $("#board").before(note);
+  }
+  const n = items().filter((i) => matches(i) && (state.showClosed || i.status !== "clos")).length;
+  note.hidden = !(state.query && !n && state.layout !== "table");
+  if (!note.hidden) note.innerHTML = `Aucune fiche pour « ${esc(state.query)} ». <button class="linkish" type="button" data-clear-search>Effacer la recherche</button>`;
+  const found = isFiltered() ? `${n}` : "";
+  if (found && found !== lastFound) announce(n ? plural(n, "fiche trouvée", "fiches trouvées") : "Aucune fiche trouvée");
+  lastFound = found;
+}
+
+function renderColumns() {
   const board = $("#board");
   const visible = items().filter(matches);
+  const filtered = isFiltered();
   board.classList.toggle("closed-folded", !state.showClosed);
-  const byCol = Object.fromEntries(COLUMNS.map((col) => [col.id, columnItems(col.id, visible)]));
-  state.codes = {};
-  COLUMNS.forEach((col) => byCol[col.id].forEach((i, n) => { state.codes[i.id] = `${col.hall}${n + 1}`; }));
   board.innerHTML = COLUMNS.map((col) => {
-    const colItems = byCol[col.id];
+    const colItems = columnItems(col.id, visible);
     const fold = col.id === "clos" && !state.showClosed;
     let body;
     if (fold) {
       body = colItems.length
         ? `<p class="column-hidden-note">${plural(colItems.length, "fiche masquée", "fiches masquées")}. <button type="button" data-show-closed>Afficher</button></p>`
-        : `<div class="column-empty">Glisse une carte ici pour la clore</div>`;
+        : `<div class="column-empty">${filtered ? "Aucun résultat" : "Glisse une carte ici pour la clore"}</div>`;
     } else if (!colItems.length) {
-      body = `<div class="column-empty">${col.id === "nouveau" ? (state.query ? "Aucun résultat" : "Rien de neuf pour l’instant") : "Glisse une carte ici"}</div>`;
-    } else if (grouped(col.id) && colItems.length > 6) {
-      body = groupsHTML(colItems);
+      body = `<div class="column-empty">${filtered ? "Aucun résultat" : col.id === "nouveau" ? "Rien de neuf pour l’instant" : "Glisse une carte ici"}</div>`;
+    } else if (col.id === "nouveau") {
+      body = nouveauHTML(colItems);
     } else {
       body = colItems.map(cardHTML).join("");
     }
@@ -350,7 +515,6 @@ function renderBoard() {
         <div class="column-body">${body}</div>
       </section>`;
   }).join("");
-  renderAgenda();
   fitColumns();
 }
 
@@ -400,7 +564,7 @@ function renderTable() {
     const when = n ? `<span class="${u ? "is-" + u : ""}" title="${esc(n.label)}">${relative(n.date)}</span>` : '<span class="muted">—</span>';
     return `<tr data-id="${i.id}" class="${state.openId === i.id ? "current" : ""} ${i.status === "clos" ? "closed" : ""}">
       <td class="t-score">${score}</td>
-      <td class="t-title"><button class="row-open" type="button">${esc(typo(i.title))}</button>${isNew(i) ? '<span class="new-dot" title="Nouveau depuis ta dernière visite"></span>' : ""}<span class="t-org">${esc(i.org)}</span></td>
+      <td class="t-title"><button class="row-open" type="button">${esc(typo(i.title))}</button>${isNew(i) ? ` ${NEW_WORD}` : ""}<span class="t-org">${esc(i.org)}</span></td>
       <td class="opt"><span class="kind kind-${i.kind}">${kindLabel(i)}</span></td>
       <td>${esc(placeShort(i))}</td>
       <td class="t-nowrap">${pay}</td>
@@ -418,7 +582,7 @@ function renderTable() {
 function setSort(key, { toggle = false } = {}) {
   if (toggle && state.sort === key) state.sortDir = -state.sortDir;
   else { state.sort = key; state.sortDir = 1; }
-  localStorage.setItem("filon-sort", state.sort);
+  localStorage.setItem("filon-sort", `${state.sort}:${state.sortDir}`);
   $("#sort-select").value = state.sort;
   renderBoard();
 }
@@ -427,14 +591,17 @@ function setLayout(layout) {
   localStorage.setItem("filon-layout", layout);
   document.querySelectorAll("[data-layout]").forEach((x) => x.setAttribute("aria-checked", x.dataset.layout === layout));
   renderBoard();
+  if (state.openId) renderPanel();
 }
 
-/** The route of the day: the next three things to do, an interview always first, drawn as a pen line. */
+/** The route of the day: the next three things to do, in the order of their dates (what is late
+    comes first), an interview first among things due the same day. Drawn as a pen line. */
 const ROUTE_STOPS = 3;
 const isInterview = ({ item, n }) => item.status === "discussion" || /entretien/i.test(n.label);
+let agendaHTML = "";
 function renderAgenda() {
   const all = items().map((i) => ({ item: i, n: nextAction(i) })).filter(({ n }) => n)
-    .sort((a, b) => isInterview(b) - isInterview(a) || a.n.date.localeCompare(b.n.date));
+    .sort((a, b) => a.n.date.localeCompare(b.n.date) || isInterview(b) - isInterview(a));
   const stop = ({ item, n }) => `
     <button class="stop ${daysBetween(todayISO(), n.date) < 0 ? "is-late" : ""}" type="button" data-open="${item.id}">
       <span class="stop-when">${esc(shortDate(n.date))}</span>
@@ -443,15 +610,17 @@ function renderAgenda() {
     </button>`;
   const el = $("#agenda");
   const head = `<h2 class="today-title" id="today-title">Aujourd’hui</h2>`;
-  if (!all.length) {
-    el.innerHTML = `${head}<p class="today-empty">Rien de prévu. Donne une date à une fiche, dans « Prochaine action », pour la voir ici.</p>`;
-    return;
-  }
   const rest = all.length - ROUTE_STOPS;
-  el.innerHTML = `${head}
+  const html = !all.length
+    ? `${head}<p class="today-empty">Rien de prévu. Donne une date à une fiche, dans « Prochaine action », pour la voir ici.</p>`
+    : `${head}
     <ol class="route">${all.slice(0, ROUTE_STOPS).map((s) => `<li>${stop(s)}</li>`).join("")}</ol>
     ${rest > 0 ? `<button class="btn ghost today-more" type="button" data-today-more aria-expanded="${state.todayOpen}">${state.todayOpen ? "Replier" : `Voir les ${rest} autres`}</button>` : ""}
     ${rest > 0 && state.todayOpen ? `<ol class="today-all">${all.slice(ROUTE_STOPS).map((s) => `<li>${stop(s)}</li>`).join("")}</ol>` : ""}`;
+  // drawn again only when it changed: a search typed above the board leaves it (and its focus) alone
+  if (html === agendaHTML && el.innerHTML) return;
+  agendaHTML = html;
+  el.innerHTML = html;
 }
 
 /* ---------- drag and drop ----------
@@ -554,34 +723,64 @@ async function saveItem(id, patch) {
   state.data.suivi.items[id] = res.entry;
   return res.entry;
 }
-/** Save, and say so when it fails instead of failing silently. */
+/** Save, and say so when it fails instead of failing silently. stateEl: an element, or a function
+    giving the one on screen when the answer comes (the panel may have been drawn again meanwhile). */
 async function trySave(id, patch, stateEl) {
+  const el = () => (typeof stateEl === "function" ? stateEl() : stateEl);
   try {
     const e = await saveItem(id, patch);
-    if (stateEl) stateEl.textContent = "Enregistré";
+    if (el()) el().textContent = "Enregistré";
     return e;
   } catch (err) {
-    if (stateEl) stateEl.textContent = `Échec : ${err.message}`;
+    if (el()) el().textContent = `Échec : ${err.message}`;
     toast(`Échec de l’enregistrement : ${err.message}`);
     return null;
   }
 }
+/** An element of the panel as drawn now: the one given, or its copy once the same card's panel was drawn again. */
+const liveEl = (el, id) => () => (el?.isConnected ? el : state.openId === id && el?.id ? document.getElementById(el.id) : null);
 
 /* ---------- status changes ---------- */
+/** Why a card is closed: always an explicit choice, nothing ticked in advance (a « Refus » by
+    default counted as an answer in the stats). Without a choice, « Clore » says so and waits. */
 function askCloseReason() {
   const dlg = $("#close-dialog");
+  const form = dlg.querySelector("form");
+  const radios = [...dlg.querySelectorAll('input[name="reason"]')];
+  let err = $("#close-error");
+  if (!err) {
+    err = document.createElement("p");
+    err.id = "close-error";
+    err.className = "form-error";
+    err.setAttribute("role", "alert");
+    dlg.querySelector(".dialog-actions").before(err);
+  }
+  err.textContent = "";
+  radios.forEach((r) => { r.checked = false; });
   return new Promise((resolve) => {
+    const onSubmit = (ev) => {
+      if (ev.submitter?.value !== "ok" || radios.some((r) => r.checked)) return;
+      ev.preventDefault();
+      err.textContent = "Choisis d’abord pourquoi tu clos cette fiche.";
+      radios[0]?.focus();
+    };
+    const onPick = () => { err.textContent = ""; };
+    form.addEventListener("submit", onSubmit);
+    form.addEventListener("change", onPick);
     dlg.returnValue = "";
     dlg.showModal();
     dlg.addEventListener("close", function onClose() {
       dlg.removeEventListener("close", onClose);
-      resolve(dlg.returnValue === "ok" ? dlg.querySelector('input[name="reason"]:checked').value : null);
+      form.removeEventListener("submit", onSubmit);
+      form.removeEventListener("change", onPick);
+      resolve(dlg.returnValue === "ok" ? radios.find((r) => r.checked)?.value || null : null);
     });
   });
 }
 
 /** reason: a close reason known in advance (annonce retirée), so the dialog is not needed. */
 async function moveTo(id, status, { reason: knownReason } = {}) {
+  await flushSaves();
   const item = itemById(id);
   if (!item || item.status === status) return;
   const today = todayISO();
@@ -616,69 +815,95 @@ async function moveTo(id, status, { reason: knownReason } = {}) {
   try {
     const e = await saveItem(id, patch);
     item.status = status;
-    rerender(id);
+    rerender(id, { focus: "#status-select" });
     const historyIndex = (e.history || []).length - 1;
-    toast(`${orgShort(item)} → ${COLUMN_BY_ID[status].title}${note}`, async () => {
+    toast(`${orgShort(item)} passe en « ${COLUMN_BY_ID[status].title} »${note}`, async () => {
       await saveItem(id, { status: before.status, closeReason: before.closeReason, nextAction: before.nextAction, historyRemove: historyIndex,
         ...(auto && { demandes: { [auto.kind]: null } }) });
       item.status = before.status;
-      rerender(id);
+      rerender(id, { focus: "#status-select" });
     });
   } catch (err) {
     toast(`Échec : ${err.message}`);
   }
 }
 
-function rerender(id) {
+function rerender(id, opts) {
   renderBoard();
-  if (state.openId && (!id || state.openId === id)) renderPanel();
+  if (state.openId && (!id || state.openId === id)) renderPanel(opts);
 }
 
 /* ---------- panel ---------- */
+/** The open card is marked where it stands, without drawing the board again (300 cards cost 40 ms). */
+function markCurrent() {
+  document.querySelectorAll("#board .card.current, #table tr.current").forEach((el) => el.classList.remove("current"));
+  document.querySelectorAll('#board .card-open[aria-expanded="true"]').forEach((b) => b.setAttribute("aria-expanded", "false"));
+  const id = state.openId;
+  if (!id) return;
+  const sel = `[data-id="${CSS.escape(id)}"]`;
+  const card = $(`#board .card${sel}`);
+  if (card) {
+    card.classList.add("current");
+    card.querySelector(".card-open")?.setAttribute("aria-expanded", "true");
+    const group = card.closest("details.group");
+    if (group && !group.open) { group.dataset.autoOpen = "1"; group.open = true; }
+  }
+  $(`#table tr${sel}`)?.classList.add("current");
+}
+
 function openPanel(id) {
+  flushSaves();                    // a save still waiting leaves now, with the values of its own card
   state.openId = id;
   $("#panel").hidden = false;
+  const opening = !document.body.classList.contains("panel-open");
   document.body.classList.add("panel-open");
   renderPanel();
-  renderBoard();
-  $("#panel .panel-close")?.focus({ preventScroll: true });
-  // keep the card visible inside its own column, without scrolling the page
-  const card = document.querySelector(`.card[data-id="${id}"]`);
-  const body = card?.closest(".column-body");
-  if (body) {
-    const top = card.offsetTop - body.offsetTop;
-    if (top < body.scrollTop || top + card.offsetHeight > body.scrollTop + body.clientHeight) body.scrollTop = top - 8;
-  }
+  if (state.openId !== id) return;    // the card no longer exists
+  markCurrent();
+  if (opening) fitColumns();
+  $("#panel-close")?.focus({ preventScroll: true });
+  document.querySelector(`#board .card[data-id="${CSS.escape(id)}"], #table tr[data-id="${CSS.escape(id)}"]`)
+    ?.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 function closePanel() {
+  flushSaves();
   const id = state.openId;
   state.openId = null;
   $("#panel").hidden = true;
+  delete $("#panel-inner").dataset.id;
   document.body.classList.remove("panel-open");
-  renderBoard();
-  if (id) document.querySelector(`.card[data-id="${id}"] .card-open`)?.focus();
+  markCurrent();
+  fitColumns();
+  if (id) document.querySelector(`#board .card[data-id="${CSS.escape(id)}"] .card-open, #table tr[data-id="${CSS.escape(id)}"] .row-open`)?.focus();
 }
 
-/** Which sections a step brings forward; the rest waits in « Tout le dossier ». */
+/** Which sections a step brings forward; the rest waits in « Tout le dossier ». The next action is
+    always on top, under the card's heading (a closed card keeps it in the dossier). */
 const PANEL_FRONT = {
-  nouveau: ["fiche", "questions", "next", "notes"],
-  a_faire: ["prep", "draft", "questions", "next", "notes"],
-  envoye: ["next", "questions", "history", "notes"],
-  relance: ["next", "questions", "history", "notes"],
-  discussion: ["prep", "journal", "next", "notes", "history"],
+  nouveau: ["fiche", "questions", "notes"],
+  a_faire: ["prep", "draft", "questions", "notes"],
+  envoye: ["questions", "history", "notes"],
+  relance: ["questions", "history", "notes"],
+  discussion: ["prep", "journal", "notes"],
   clos: ["notes", "history", "journal"],
 };
+const PANEL_FRONT_CONTACT = ["hook", "draft", "notes", "history"];
+const PANEL_ORDER = ["hook", "fiche", "prep", "draft", "questions", "journal", "next", "notes", "history", "details", "pieces", "linked", "ad"];
 
-function renderPanel() {
-  const item = itemById(state.openId);
-  if (!item) return closePanel();
-  const e = entry(item.id);
+/** « 23 décembre 2026 (dans 5 j) », in late red once passed. */
+function deadlineHTML(item, text) {
+  if (!item.deadline) return esc(text);
+  const n = daysBetween(todayISO(), item.deadline);
+  if (n > 14) return esc(text);       // far enough: the date says it all
+  return `${esc(text)} <span class="${n < 0 ? "is-late" : n <= 3 ? "is-soon" : ""}">(${n < 0 ? `passée depuis ${-n} j` : relative(item.deadline)})</span>`;
+}
+
+function panelFacts(item) {
   const facts = [], more = [];
   const fact = (k, v, list = facts) => v && list.push(`<dt>${k}</dt><dd>${v}</dd>`);
-  const fiche = item.kind === "offre" ? ficheOf(item.id) : null;
   if (item.kind === "offre") {
     const key = ["Lieu", "Début", "Durée", "Rémunération", "Date limite"];
-    ficheFacts(item).forEach(([k, v]) => fact(k, esc(v), key.includes(k) ? facts : more));
+    ficheFacts(item).forEach(([k, v]) => fact(k, k === "Date limite" ? deadlineHTML(item, v) : esc(v), key.includes(k) ? facts : more));
     fact("Note", item.score != null ? `${item.score} sur 5` : "");
     fact("Affinité", affinityFact(item), more);
     fact("Reste après loyer", restHTML(item), more);
@@ -692,49 +917,104 @@ function renderPanel() {
     if (item.contactDate) fact("Contacté le", esc(dayLabel(item.contactDate)));
   }
   fact("Remarques", esc(humanDates(item.remarks)), item.kind === "offre" ? more : facts);
+  return { facts, more };
+}
 
-  const statusOptions = COLUMNS.map((c) => `<option value="${c.id}" ${c.id === item.status ? "selected" : ""}>${c.hall}. ${c.title}</option>`).join("");
+/** What « Fait » means: for an action Filon wrote itself, the real next step, said on the button;
+    while an answer is awaited, a plain « Fait » plans the next point instead of leaving the card without a date. */
+const AWAITING = { envoye: "Relancer", relance: "Clore si toujours sans réponse" };
+function doneAction(item, na) {
+  if (na && /^clore si/i.test(na.label || "") && item.status !== "clos") {
+    return { kind: "close", label: "Clore sans suite", hint: "Clore la fiche : sans suite" };
+  }
+  if (na && na.label === "Relancer" && item.status === "envoye") {
+    return { kind: "relance", label: "Relance envoyée", hint: `Passer la fiche en « Relancé » : Filon proposera de la clore dans ${FOLLOW_UP_DAYS} jours sans réponse` };
+  }
+  const follow = AWAITING[item.status];
+  return { kind: "plain", label: "Fait", hint: follow ? `Marquer comme fait : prochain point « ${follow} » dans ${NEXT_STEP_DAYS} jours` : "Marquer l’action comme faite" };
+}
+const isLateDay = (iso) => !!iso && daysBetween(todayISO(), iso) < 0;
 
-  const history = (e.history || []).map((h, i) => ({ h, i })).sort((a, b) => String(a.h.date || "").localeCompare(String(b.h.date || "")) || a.i - b.i).map(({ h, i }) => `
+function nextSectionHTML(item, e) {
+  const na = e.nextAction;
+  const act = doneAction(item, na);
+  return `
+      <section class="panel-section next-section" data-section="next">
+        <h3>Prochaine action <span class="count ${isLateDay(na?.date) ? "is-late" : ""}" id="next-when">${na?.date ? esc(relative(na.date)) : ""}</span> <span class="aside" id="next-state"></span></h3>
+        <form class="next-form" id="next-form">
+          <label class="visually-hidden" for="next-date">Date</label>
+          <input type="date" id="next-date" data-autosave value="${esc(na?.date || "")}">
+          <label class="visually-hidden" for="next-label">Action</label>
+          <input type="text" id="next-label" data-autosave placeholder="Relancer, préparer l’entretien…" value="${esc(na?.label || "")}">
+          <button class="btn small" type="button" id="next-done" title="${esc(act.hint)}" ${na ? "" : "disabled"}>${icons.check} ${act.label}</button>
+        </form>
+      </section>`;
+}
+
+function historySectionHTML(e) {
+  const list = (e.history || []).map((h, i) => ({ h, i })).sort((a, b) => String(a.h.date || "").localeCompare(String(b.h.date || "")) || a.i - b.i).map(({ h, i }) => `
     <li><span class="date">${esc(shortDate(h.date))}</span><span class="grow">${esc(h.text)}</span>
     <button class="btn ghost small remove" data-history-remove="${i}" aria-label="Supprimer « ${esc(h.text)} »" title="Supprimer">${icons.close}</button></li>`).reverse().join("");
+  return `
+      <section class="panel-section">
+        <h3>Historique <span class="count">${(e.history || []).length || ""}</span></h3>
+        ${list ? `<ul class="list">${list}</ul>` : `<p class="empty">Aucun échange noté. Ajoute une réponse reçue ou un appel prévu.</p>`}
+        <form class="row add-row" id="history-form">
+          <label class="visually-hidden" for="history-text">Nouvelle entrée</label>
+          <input type="text" id="history-text" placeholder="Réponse reçue, appel prévu…">
+          <button class="btn small" type="submit">Ajouter</button>
+        </form>
+      </section>`;
+}
 
+function piecesSectionHTML(e) {
   const pieces = (e.pieces || []).map((p, i) => `
     <li>${icons.file}<span class="grow">${esc(p)}</span>
     <button class="btn ghost small" data-open-file="${esc(p)}">Ouvrir</button>
     <button class="btn ghost small remove" data-piece-remove="${i}" aria-label="Retirer ${esc(p)}" title="Retirer">${icons.close}</button></li>`).join("");
-  const pieceOptions = state.data.pieces.filter((p) => !(e.pieces || []).includes(p)).map((p) => `<option value="${esc(p)}">${esc(p)}</option>`).join("");
+  const options = state.data.pieces.filter((p) => !(e.pieces || []).includes(p)).map((p) => `<option value="${esc(p)}">${esc(p)}</option>`).join("");
+  return `
+      <section class="panel-section">
+        <h3>Pièces envoyées <span class="count">${(e.pieces || []).length || ""}</span></h3>
+        ${pieces ? `<ul class="list">${pieces}</ul>` : `<p class="empty">Aucune pièce jointe à cette fiche.</p>`}
+        ${options ? `<form class="row add-row" id="piece-form">
+          <label class="visually-hidden" for="piece-select">Ajouter une pièce</label>
+          <select id="piece-select"><option value="">Choisir un fichier…</option>${options}</select>
+          <button class="btn small" type="submit">Ajouter</button>
+        </form>` : ""}
+      </section>`;
+}
 
+function linkedSectionHTML(item, e) {
   const manual = new Set(e.links || []);
   const linked = linkedIds(item).map(itemById);
-  const linkedHTML = linked.map((o) => `
+  const list = linked.map((o) => `
     <li><button class="linked-btn grow" data-open="${o.id}">
       <span class="linked-name">${esc(typo(o.title))}</span><br><span class="linked-sub">${esc(orgShort(o))}, ${COLUMN_BY_ID[o.status].title.toLowerCase()}${o.kind === "contact" ? " (contact)" : ""}</span>
     </button>${manual.has(o.id) ? `<button class="btn ghost small remove" data-link-remove="${o.id}" aria-label="Retirer le lien avec ${esc(o.title)}" title="Retirer le lien">${icons.close}</button>` : ""}</li>`).join("");
-  const linkOptions = items().filter((o) => o.id !== item.id && !linked.includes(o))
+  const options = items().filter((o) => o.id !== item.id && !linked.includes(o))
     .map((o) => [orgShort(o), o]).sort((a, b) => collator.compare(a[0], b[0])).map(([, o]) => o)
     .map((o) => `<option value="${o.id}">${esc(orgShort(o))} : ${esc(o.title)}</option>`).join("");
+  return `
+      <section class="panel-section">
+        <h3>Fiches liées <span class="count">${linked.length || ""}</span></h3>
+        ${list ? `<ul class="list">${list}</ul>` : `<p class="empty">Aucune autre fiche de cette structure.</p>`}
+        <form class="row add-row" id="link-form">
+          <label class="visually-hidden" for="link-select">Lier une fiche</label>
+          <select id="link-select"><option value="">Lier une autre fiche…</option>${options}</select>
+          <button class="btn small" type="submit">Lier</button>
+        </form>
+      </section>`;
+}
 
-  const nHist = (e.history || []).length, nPieces = (e.pieces || []).length;
-  const col = COLUMN_BY_ID[item.status];
-  const code = state.codes[item.id];
-
-  const sections = {
+function panelSections(item, e, more) {
+  const fiche = item.kind === "offre" ? ficheOf(item.id) : null;
+  return {
     fiche: fiche ? `<div class="fiche">${ficheSections(item)}</div>` : "",
     prep: prepSectionsHTML(item),
     questions: questionsSectionHTML(item),
     journal: journalSectionHTML(item),
-    next: `
-      <section class="panel-section">
-        <h3>Prochaine action <span class="aside" id="next-state"></span></h3>
-        <form class="next-form" id="next-form">
-          <label class="visually-hidden" for="next-date">Date</label>
-          <input type="date" id="next-date" value="${esc(e.nextAction?.date || "")}">
-          <label class="visually-hidden" for="next-label">Action</label>
-          <input type="text" id="next-label" placeholder="Relancer, préparer l’entretien…" value="${esc(e.nextAction?.label || "")}">
-          <button class="btn small" type="button" id="next-done" ${e.nextAction ? "" : "disabled"}>${icons.check} Fait</button>
-        </form>
-      </section>`,
+    next: nextSectionHTML(item, e),
     draft: `
       <section class="panel-section">
         <h3>Brouillon <span class="aside" id="draft-state"></span></h3>
@@ -744,169 +1024,317 @@ function renderPanel() {
       <section class="panel-section">
         <h3>Notes <span class="aside" id="notes-state"></span></h3>
         <label class="visually-hidden" for="notes">Notes</label>
-        <textarea class="notes" id="notes" placeholder="Ce que tu as appris, à qui tu as parlé…">${esc(e.notes || "")}</textarea>
+        <textarea class="notes" id="notes" data-autosave placeholder="Ce que tu as appris, à qui tu as parlé…">${esc(e.notes || "")}</textarea>
       </section>`,
-    history: `
-      <section class="panel-section">
-        <h3>Historique <span class="count">${nHist || ""}</span></h3>
-        ${history ? `<ul class="list">${history}</ul>` : `<p class="empty">Aucun échange noté. Ajoute une réponse reçue ou un appel prévu.</p>`}
-        <form class="row add-row" id="history-form">
-          <label class="visually-hidden" for="history-text">Nouvelle entrée</label>
-          <input type="text" id="history-text" placeholder="Réponse reçue, appel prévu…">
-          <button class="btn small" type="submit">Ajouter</button>
-        </form>
-      </section>`,
-    pieces: `
-      <section class="panel-section">
-        <h3>Pièces envoyées <span class="count">${nPieces || ""}</span></h3>
-        ${pieces ? `<ul class="list">${pieces}</ul>` : `<p class="empty">Aucune pièce jointe à cette fiche.</p>`}
-        ${pieceOptions ? `<form class="row add-row" id="piece-form">
-          <label class="visually-hidden" for="piece-select">Ajouter une pièce</label>
-          <select id="piece-select"><option value="">Choisir un fichier…</option>${pieceOptions}</select>
-          <button class="btn small" type="submit">Ajouter</button>
-        </form>` : ""}
-      </section>`,
-    linked: `
-      <section class="panel-section">
-        <h3>Fiches liées <span class="count">${linked.length || ""}</span></h3>
-        ${linkedHTML ? `<ul class="list">${linkedHTML}</ul>` : `<p class="empty">Aucune autre fiche de cette structure.</p>`}
-        <form class="row add-row" id="link-form">
-          <label class="visually-hidden" for="link-select">Lier une fiche</label>
-          <select id="link-select"><option value="">Lier une autre fiche…</option>${linkOptions}</select>
-          <button class="btn small" type="submit">Lier</button>
-        </form>
-      </section>`,
+    history: historySectionHTML(e),
+    pieces: piecesSectionHTML(e),
+    linked: linkedSectionHTML(item, e),
     ad: adSectionHTML(item),
     hook: item.kind === "contact" && item.hook ? `<section class="panel-section"><h3>Accroche</h3><p class="hook">${esc(item.hook)}</p></section>` : "",
     details: more.length ? `<section class="panel-section"><h3>Détails</h3><dl class="facts">${more.join("")}</dl></section>` : "",
   };
-  const order = ["hook", "fiche", "prep", "draft", "questions", "journal", "next", "notes", "history", "details", "pieces", "linked", "ad"];
-  const front = item.kind === "contact" ? ["hook", "next", "draft", "notes", "history"] : PANEL_FRONT[item.status] || PANEL_FRONT.nouveau;
-  const rest = order.filter((k) => !front.includes(k) && sections[k]);
+}
 
-  $("#panel-inner").innerHTML = `
+function panelActionsHTML(item) {
+  const options = COLUMNS.map((c) => `<option value="${c.id}" ${c.id === item.status ? "selected" : ""}>${c.hall}. ${c.title}</option>`).join("");
+  return `
+    <div class="panel-actions">
+      <label class="visually-hidden" for="status-select">Étape</label>
+      <select class="status-select" id="status-select" aria-describedby="status-hint">${options}</select>
+      <button class="btn small primary" type="button" id="status-apply" hidden></button>
+      ${extLinkHTML(item, item.kind === "offre" ? "Voir l’offre" : "Page publique")}
+      ${item.kind === "offre" ? `<button class="btn" type="button" data-compare="${item.id}" aria-pressed="${compareHas(item.id)}">${compareHas(item.id) ? "Retirer de la comparaison" : "Comparer"}</button>` : ""}
+      <p class="hint status-hint" id="status-hint">${STATUS_HINT}</p>
+    </div>`;
+}
+const STATUS_HINT = "Touches 1 à 6 pour changer d’étape, fiche ouverte.";
+
+function panelHTML(item) {
+  const e = entry(item.id);
+  const { facts, more } = panelFacts(item);
+  const sections = panelSections(item, e, more);
+  const front = (item.kind === "contact" ? PANEL_FRONT_CONTACT : PANEL_FRONT[item.status] || PANEL_FRONT.nouveau).filter((k) => sections[k]);
+  const top = item.status === "clos" ? [] : ["next"];
+  const rest = PANEL_ORDER.filter((k) => !front.includes(k) && !top.includes(k) && sections[k]);
+  const col = COLUMN_BY_ID[item.status];
+  const code = state.codes[item.id];
+  const lead = item.kind === "offre" ? ficheOf(item.id)?.en_bref : "";
+  return `
     <div class="panel-top">
       <div>
         <span class="panel-code ${isLoved(item) ? "loved" : ""}"><span class="hall" aria-hidden="true">${col.hall}</span>${code ? `<span class="code" aria-hidden="true">${code}</span>` : ""}<span class="visually-hidden">${col.title}${isLoved(item) ? ", coup de cœur" : ""}</span></span>
         <h2 class="panel-title" id="panel-title">${esc(typo(item.title))}</h2>
         <p class="panel-sub">${esc(item.org)}${item.kind === "contact" ? SEP + '<span class="kind">Contact</span>' : ""}${kindHTML(item) ? SEP + kindHTML(item) : ""}</p>
       </div>
-      <button class="icon-btn panel-close" type="button" aria-label="Fermer la fiche (Échap)" title="Fermer (Échap)">${icons.close}</button>
+      <button class="icon-btn panel-close" id="panel-close" type="button" aria-label="Fermer la fiche (Échap)" title="Fermer (Échap)">${icons.close}</button>
     </div>
-
+    ${top.map((k) => sections[k]).join("")}
     ${onlineBannerHTML(item, { withClose: true })}
-    ${fiche?.en_bref ? `<p class="fiche-lead">${esc(fiche.en_bref)}</p>` : ""}
+    ${lead ? `<p class="fiche-lead">${esc(lead)}</p>` : ""}
     ${facts.length ? `<dl class="facts">${facts.join("")}</dl>` : ""}
-
-    <div class="panel-actions">
-      <label class="visually-hidden" for="status-select">Étape</label>
-      <select class="status-select" id="status-select">${statusOptions}</select>
-      ${extLinkHTML(item, item.kind === "offre" ? "Voir l’offre" : "Page publique")}
-      ${item.kind === "offre" ? `<button class="btn" type="button" data-compare="${item.id}" aria-pressed="${compareHas(item.id)}">${compareHas(item.id) ? "Retirer de la comparaison" : "Comparer"}</button>` : ""}
-    </div>
-
+    ${panelActionsHTML(item)}
     ${duplicatesHTML(item)}
     ${front.map((k) => sections[k]).join("")}
-
-    ${rest.length ? `<details class="panel-section dossier">
+    ${rest.length ? `<details class="panel-section dossier" data-fold="dossier">
       <summary>Tout le dossier</summary>
       ${rest.map((k) => sections[k]).join("")}
     </details>` : ""}`;
-
-  bindPanel(item);
-  loadDraft(item);
-  loadPrepDocs(item);
-  loadAdText(item);
 }
 
+/* ---------- the panel keeps its state when drawn again ----------
+   Many actions draw the panel again (a move, « Comparer », an entry added, a prep asked…). Drawn
+   for the same card, it keeps what was unfolded, the focus, the scroll, and the text being typed
+   in a field that saves itself: its waiting save leaves first, from the old field. */
+const foldKey = (d) => d.dataset.fold || d.id || (d.querySelector("summary")?.textContent || "").replace(/\d+/g, "").trim();
+/** How to find the same control in the panel drawn again: its id, a data-* attribute, or its rank. */
+function focusFinder(el, root) {
+  if (el.id) { const sel = `#${CSS.escape(el.id)}`; return () => root.querySelector(sel); }
+  const data = [...el.attributes].find((a) => a.name.startsWith("data-"));
+  if (data) { const sel = `${el.tagName.toLowerCase()}[${data.name}="${CSS.escape(data.value)}"]`; return () => root.querySelector(sel); }
+  const anc = el.parentElement?.closest("[id]");
+  const ancSel = anc && anc !== root && root.contains(anc) ? `#${CSS.escape(anc.id)}` : null;
+  const tag = el.tagName.toLowerCase();
+  const n = [...(ancSel ? anc : root).querySelectorAll(tag)].indexOf(el);
+  return () => (ancSel ? root.querySelector(ancSel) : root)?.querySelectorAll(tag)[n] || null;
+}
+function selectionOf(f) { try { return f.selectionStart == null ? null : [f.selectionStart, f.selectionEnd]; } catch { return null; } }
+function panelSnapshot(root) {
+  const a = document.activeElement;
+  const draft = $("#draft", root);
+  return {
+    scroll: $("#panel").scrollTop,
+    folds: new Map([...root.querySelectorAll("details")].map((d) => [foldKey(d), d.open])),
+    focus: a && a !== root && root.contains(a) ? focusFinder(a, root) : null,
+    fields: [...root.querySelectorAll("[data-autosave]")].filter((f) => f.value !== f.defaultValue)
+      .map((f) => ({ id: f.id, value: f.value, sel: selectionOf(f) })),
+    draft: draft ? { text: draft.value, check: $("#draft-check", root)?.innerHTML || "" } : null,
+  };
+}
+const focusLost = () => !document.activeElement || document.activeElement === document.body || !document.contains(document.activeElement);
+function restorePanel(root, snap, fallback) {
+  root.querySelectorAll("details").forEach((d) => { const k = foldKey(d); if (snap.folds.has(k)) d.open = snap.folds.get(k); });
+  snap.fields.forEach(({ id, value, sel }) => {
+    const f = document.getElementById(id);
+    if (!f || !root.contains(f)) return;
+    f.value = value;
+    if (sel) try { f.setSelectionRange(...sel); } catch { /* not a text field */ }
+  });
+  if (focusLost()) {
+    const t = snap.focus?.();
+    const el = t && !t.disabled && t.getClientRects().length ? t : fallback ? root.querySelector(fallback) : null;
+    el?.focus({ preventScroll: true });
+  }
+  $("#panel").scrollTop = snap.scroll;
+}
+
+/** En discussion: the interview first. Before its day, the journal waits folded; once the day has
+    passed, the journal comes right under the next action, open, dated the day of the interview.
+    The application kit, done with, goes into the dossier. */
+function arrangePanel(item, root) {
+  if (item.kind !== "offre" || item.status !== "discussion") return;
+  const kit = root.querySelector("#prep-doc-kit")?.closest("section");
+  const dossier = root.querySelector(".dossier > summary");
+  if (kit && dossier) dossier.after(kit);
+  const journal = root.querySelector("#journal-form")?.closest("details");
+  const na = entry(item.id).nextAction;
+  if (!journal || !na?.date || !/entretien/i.test(na.label || "")) return;
+  if (na.date >= todayISO()) { journal.open = false; return; }
+  journal.open = true;
+  root.querySelector('[data-section="next"]')?.after(journal);
+  const date = root.querySelector("#journal-date");
+  if (date && !(entry(item.id).journal || []).some((j) => j.date === na.date)) date.value = na.date;
+}
+
+/** focus: where the keyboard goes if the control it was on is gone (a move, an entry removed…). */
+function renderPanel({ focus } = {}) {
+  const item = itemById(state.openId);
+  if (!item) return closePanel();
+  flushSaves();
+  const root = $("#panel-inner");
+  const snap = root.dataset.id === item.id ? panelSnapshot(root) : null;
+  root.innerHTML = panelHTML(item);
+  root.dataset.id = item.id;
+  bindPanel(item);
+  if (snap?.draft && $("#draft-slot")) renderDraftEditor(item, snap.draft.text, { checkHTML: snap.draft.check });
+  else loadDraft(item);
+  loadPrepDocs(item);
+  loadAdText(item);
+  arrangePanel(item, root);
+  markEmptyDates(root);
+  if (snap) restorePanel(root, snap, focus);
+  else $("#panel").scrollTop = 0;
+}
+
+/** Said on this card, not as a rule: the veille writes a draft only when an offer (or a contact) arrives. */
+function draftAbsent(item) {
+  if (item.kind === "contact") {
+    return item.priority === 1
+      ? "Pas de brouillon pour ce contact : la veille n’en écrit qu’à l’arrivée d’un nouveau contact P1. Écris-le toi-même."
+      : "La veille n’écrit de brouillon que pour les nouveaux contacts P1 : écris-le toi-même si tu le contactes.";
+  }
+  return item.score >= 4
+    ? "Pas de brouillon pour cette offre : la veille n’en écrit qu’à l’arrivée d’une nouvelle offre notée 4 ou 5. Écris-le toi-même, ou demande un kit de candidature."
+    : "La veille n’écrit de brouillon que pour les nouvelles offres notées 4 ou 5 : écris-le toi-même si tu postules.";
+}
 async function loadDraft(item) {
-  let text = null, check = null;
-  try { ({ text, controle: check } = await api(`/api/draft/${item.id}`)); } catch { /* shown as empty */ }
-  if (state.openId !== item.id) return;
   const slot = $("#draft-slot");
-  if (text == null) {
-    slot.innerHTML = `<p class="empty">La veille rédige un brouillon pour les offres notées 4 ou 5 et les contacts P1.</p>
+  if (!slot) return;
+  let res;
+  try {
+    res = await api(`/api/draft/${item.id}`);
+  } catch (err) {
+    // never an empty editor here: typing in it would overwrite a draft that could not be read
+    if (slot.isConnected) slot.innerHTML = `<p class="empty is-late">Brouillon illisible : ${esc(err.message)}. Rouvre la fiche avant d’y écrire.</p>`;
+    return;
+  }
+  if (state.openId !== item.id || !slot.isConnected) return;
+  if (res.text == null) {
+    slot.innerHTML = `<p class="empty">${esc(draftAbsent(item))}</p>
       <button class="btn small add-row" id="draft-create" type="button">Écrire un brouillon</button>`;
     $("#draft-create").addEventListener("click", () => { renderDraftEditor(item, ""); $("#draft").focus(); });
     return;
   }
-  renderDraftEditor(item, text, check);
+  renderDraftEditor(item, res.text, { check: res.controle });
 }
 
-function renderDraftEditor(item, text, check = null) {
+function renderDraftEditor(item, text, { check = null, checkHTML = null } = {}) {
   $("#draft-slot").innerHTML = `
-    <div id="draft-check">${controleHTML(check)}</div>
+    <div id="draft-check">${checkHTML ?? controleHTML(check)}</div>
     <label class="visually-hidden" for="draft">Brouillon</label>
-    <textarea class="draft" id="draft">${esc(text)}</textarea>
+    <textarea class="draft" id="draft" data-autosave>${esc(text)}</textarea>
     <div class="row add-row"><button class="btn small" id="draft-copy" type="button">${icons.copy} Copier le brouillon</button></div>`;
   const ta = $("#draft");
-  const save = debounce(async () => {
+  const stateEl = liveEl($("#draft-state"), item.id), checkEl = liveEl($("#draft-check"), item.id);
+  const save = debounce(async (value) => {
     try {
-      const res = await api(`/api/draft/${item.id}`, { text: ta.value });
-      $("#draft-state").textContent = "Enregistré";
+      const res = await api(`/api/draft/${item.id}`, { text: value });
+      if (stateEl()) stateEl().textContent = "Enregistré";
       item.hasDraft = true;
-      if (state.openId === item.id) $("#draft-check").innerHTML = controleHTML(res.controle);
+      if (checkEl()) checkEl().innerHTML = controleHTML(res.controle);
+    } catch (err) {
+      if (stateEl()) stateEl().textContent = `Échec : ${err.message}`;
+      toast(`Brouillon non enregistré : ${err.message}`);
     }
-    catch (err) { $("#draft-state").textContent = `Échec : ${err.message}`; }
   }, 600);
-  ta.addEventListener("input", () => { $("#draft-state").textContent = "Enregistrement…"; save(); });
-  $("#draft-copy").addEventListener("click", async () => {
-    try { await navigator.clipboard.writeText(ta.value); toast("Brouillon copié"); }
-    catch { ta.select(); toast("Texte sélectionné : Ctrl+C pour copier"); }
+  ta.addEventListener("input", () => { if (stateEl()) stateEl().textContent = "Enregistrement…"; save(ta.value); });
+  $("#draft-copy").addEventListener("click", () => copyText(ta.value, ta, "Brouillon copié"));
+}
+
+/** The step list moves the card on a click, but from the keyboard only once confirmed: an arrow
+    merely browses the steps (each move writes the history and may ask the veille for a kit). */
+function bindStatusSelect(item) {
+  const sel = $("#status-select"), apply = $("#status-apply"), hint = $("#status-hint");
+  let byKey = false;
+  const waiting = () => sel.value !== item.status;
+  const show = () => {
+    const on = waiting();
+    apply.hidden = !on;
+    apply.textContent = on ? `Passer en « ${COLUMN_BY_ID[sel.value].title} »` : "";
+    hint.textContent = on ? "Entrée ou le bouton pour valider, Échap pour annuler." : STATUS_HINT;
+  };
+  const commit = async () => {
+    const target = sel.value;
+    sel.value = item.status;           // stays until the move succeeds
+    show();
+    if (target !== item.status) await moveTo(item.id, target);
+  };
+  sel.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter" && waiting()) { ev.preventDefault(); commit(); return; }
+    if (ev.key === "Escape" && waiting()) { ev.preventDefault(); ev.stopPropagation(); sel.value = item.status; show(); return; }
+    if (!ev.altKey && !ev.ctrlKey && !ev.metaKey && ev.key !== "Tab") { byKey = true; setTimeout(() => { byKey = false; }); }
   });
+  sel.addEventListener("change", () => (byKey ? show() : commit()));
+  apply.addEventListener("click", commit);
+}
+
+function paintNext(item, na) {
+  const btn = $("#next-done"), when = $("#next-when");
+  if (!btn || state.openId !== item.id) return;
+  const act = doneAction(item, na);
+  btn.disabled = !na;
+  btn.title = act.hint;
+  btn.innerHTML = `${icons.check} ${act.label}`;
+  when.textContent = na?.date ? relative(na.date) : "";
+  when.classList.toggle("is-late", isLateDay(na?.date));
+}
+function bindNext(item) {
+  const id = item.id;
+  const dateEl = $("#next-date"), labelEl = $("#next-label");
+  const stateEl = liveEl($("#next-state"), id);
+  // the values are taken when typed: a save still waiting when another card opens keeps its own
+  const saveNext = debounce(async (date, label) => {
+    const e = await trySave(id, { nextAction: date ? { date, label: label || "Prochaine action" } : null }, stateEl);
+    if (!e) return;
+    paintNext(itemById(id) || item, e.nextAction ?? null);
+    renderBoard();
+  }, 500);
+  const onEdit = () => { if (stateEl()) stateEl().textContent = "Enregistrement…"; saveNext(dateEl.value, labelEl.value.trim()); };
+  dateEl.addEventListener("change", onEdit);
+  labelEl.addEventListener("input", onEdit);
+  $("#next-form").addEventListener("submit", (ev) => ev.preventDefault());
+  $("#next-done").addEventListener("click", () => nextDone(id));
+}
+async function nextDone(id) {
+  await flushSaves();
+  const item = itemById(id), prev = entry(id).nextAction;
+  if (!item || !prev) return;
+  const act = doneAction(item, prev);
+  if (act.kind === "relance") return moveTo(id, "relance");
+  if (act.kind === "close") return moveTo(id, "clos", { reason: "sans suite" });
+  const today = todayISO();
+  const follow = AWAITING[item.status];
+  const next = follow ? { date: addDays(today, NEXT_STEP_DAYS), label: follow } : null;
+  const e = await trySave(id, { nextAction: next, historyAdd: { date: today, text: `Fait : ${prev.label}` } });
+  if (!e) return;
+  const idx = e.history.length - 1;
+  rerender(id, { focus: "#next-date" });
+  toast(next ? `C’est noté. Prochain point : « ${next.label} », ${relative(next.date)}` : "C’est noté. Plus rien de prévu sur cette fiche : donne-lui une date si besoin",
+    async () => { await saveItem(id, { nextAction: prev, historyRemove: idx }); rerender(id, { focus: "#next-done" }); });
 }
 
 function bindPanel(item) {
   const id = item.id;
-  $("#panel .panel-close").addEventListener("click", closePanel);
-
-  $("#status-select").addEventListener("change", async (ev) => {
-    const target = ev.target.value;
-    ev.target.value = item.status;           // stays until the move succeeds
-    await moveTo(id, target);
-  });
-
-  const saveNext = debounce(async () => {
-    const date = $("#next-date").value, label = $("#next-label").value.trim();
-    const ok = await trySave(id, { nextAction: date ? { date, label: label || "Prochaine action" } : null }, $("#next-state"));
-    if (!ok) return;
-    $("#next-done").disabled = !date;
-    renderBoard();
-  }, 500);
-  $("#next-date").addEventListener("change", () => { $("#next-state").textContent = "Enregistrement…"; saveNext(); });
-  $("#next-label").addEventListener("input", () => { $("#next-state").textContent = "Enregistrement…"; saveNext(); });
-  $("#next-form").addEventListener("submit", (ev) => ev.preventDefault());
-  $("#next-done").addEventListener("click", async () => {
-    const prev = entry(id).nextAction;
-    if (!prev) return;
-    const e = await trySave(id, { nextAction: null, historyAdd: { date: todayISO(), text: `Fait : ${prev.label}` } });
-    if (!e) return;
-    const idx = e.history.length - 1;
-    rerender(id);
-    toast("Action terminée", async () => { await saveItem(id, { nextAction: prev, historyRemove: idx }); rerender(id); });
-  });
+  $("#panel-close").addEventListener("click", closePanel);
+  bindStatusSelect(item);
+  bindNext(item);
 
   const notes = $("#notes");
-  const saveNotes = debounce(() => trySave(id, { notes: notes.value }, $("#notes-state")), 600);
-  notes.addEventListener("input", () => { $("#notes-state").textContent = "Enregistrement…"; saveNotes(); });
+  const notesState = liveEl($("#notes-state"), id);
+  const saveNotes = debounce((text) => trySave(id, { notes: text }, notesState), 600);
+  notes.addEventListener("input", () => {
+    localEntry(id).notes = notes.value;
+    if (notesState()) notesState().textContent = "Enregistrement…";
+    saveNotes(notes.value);
+  });
 
   $("#history-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
-    const text = $("#history-text").value.trim();
-    if (!text) return $("#history-text").focus();
-    if (await trySave(id, { historyAdd: { date: todayISO(), text } })) { renderPanel(); $("#history-text")?.focus(); }
+    const input = $("#history-text");
+    const text = input.value.trim();
+    if (!text) return input.focus();
+    if (await trySave(id, { historyAdd: { date: todayISO(), text } })) {
+      input.value = "";
+      renderPanel();
+      $("#history-text")?.focus();
+    }
   });
   $("#piece-form")?.addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const p = $("#piece-select").value;
     if (!p) return $("#piece-select").focus();
-    if (await trySave(id, { pieces: [...(entry(id).pieces || []), p] })) renderPanel();
+    if (await trySave(id, { pieces: [...(entry(id).pieces || []), p] })) {
+      renderPanel();
+      ($("#piece-select") || $(`[data-open-file="${CSS.escape(p)}"]`))?.focus();
+    }
   });
   $("#link-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const other = $("#link-select").value;
     if (!other) return $("#link-select").focus();
-    if (await trySave(id, { links: [...(entry(id).links || []), other] })) rerender(id);
+    if (await trySave(id, { links: [...(entry(id).links || []), other] })) {
+      rerender(id);
+      $("#link-select")?.focus();
+    }
   });
 }
 
@@ -921,7 +1349,7 @@ function setupPanelClicks() {
       const idx = Number(t.dataset.historyRemove);
       const removed = e.history[idx];
       if (!(await trySave(id, { historyRemove: idx }))) return;
-      renderPanel();
+      renderPanel({ focus: "#history-text" });
       toast("Entrée supprimée", async () => {
         await saveItem(id, { historyAdd: removed });   // shown sorted by date, so the end of the list is fine
         renderPanel();
@@ -930,7 +1358,7 @@ function setupPanelClicks() {
       const prev = [...(e.pieces || [])];
       const list = prev.filter((_, i) => i !== Number(t.dataset.pieceRemove));
       if (!(await trySave(id, { pieces: list }))) return;
-      renderPanel();
+      renderPanel({ focus: "#piece-select" });
       toast("Pièce retirée", async () => { await saveItem(id, { pieces: prev }); renderPanel(); });
     } else if (t.dataset.openFile) {
       try { await api("/api/open", { path: t.dataset.openFile }); toast("Ouverture du fichier…"); }
@@ -940,7 +1368,7 @@ function setupPanelClicks() {
       const prevMine = [...(e.links || [])], prevOther = [...(entry(other).links || [])];
       if (!(await trySave(id, { links: prevMine.filter((x) => x !== other) }))) return;
       if (prevOther.includes(id)) await trySave(other, { links: prevOther.filter((x) => x !== id) });
-      rerender(id);
+      rerender(id, { focus: "#link-select" });
       toast("Lien retiré", async () => { await saveItem(id, { links: prevMine }); await saveItem(other, { links: prevOther }); rerender(id); });
     } else if (t.dataset.open) {
       openPanel(t.dataset.open);
@@ -1024,7 +1452,8 @@ function markdown(src) {
         const depth = Math.floor(lm[1].length / 2);
         const tag = /\d/.test(lm[2]) ? "ol" : "ul";
         while (stack.length > depth + 1) html += `</li></${stack.pop()}>`;
-        if (stack.length === depth + 1) html += "</li>";
+        // same depth: the next item, or a list of the other kind (numbers after bullets) starting
+        if (stack.length === depth + 1) html += stack[depth] === tag ? "</li>" : `</li></${stack.pop()}>`;
         while (stack.length < depth + 1) { html += `<${tag}>`; stack.push(tag); }
         html += `<li>${inline(lm[3])}`;
         i++;
@@ -1049,7 +1478,10 @@ function plainDigest(text) {
     .replace(/✅|⚠️|⚠|⛔|🧭/g, (m) => DIGEST_MARKS[m])
     .replace(/\p{Extended_Pictographic}\uFE0F?\s?/gu, "")
     .replace(/^(#{1,3} .*?)(\d{4}-\d{2}-\d{2})/gm, (m, head, iso) => head + dayLabel(iso))
-    .replace(/(?<![\w/.-])(\d{4}-\d{2}-\d{2})(?![\w/-]|\.\w)/g, (m, iso) => (iso.slice(0, 4) === todayISO().slice(0, 4) ? shortDate(iso) : dayLabel(iso)))
+    .replace(/(?<![\w/.-])(\d{4}-\d{2}-\d{2})(?![\w/-]|\.\w)/g, (m, iso, at, all) => {
+      const d = iso.slice(0, 4) === todayISO().slice(0, 4) ? shortDate(iso) : dayLabel(iso);
+      return d.endsWith(".") && all[at + m.length] === "." ? d.slice(0, -1) : d;     // « 20 déc. », not « 20 déc.. »
+    })
     .replace(/^(#{1,3} )Vérification express/gm, "$1Veille rapide");
 }
 /** The run that wrote a digest: same day, same kind (express digests end in « _express »). */
@@ -1116,29 +1548,73 @@ async function showDigest(name) {
   renderDigestList();
   const body = $("#digest-body");
   try {
-    const res = await fetch(`/api/digest/${encodeURIComponent(name)}`);
-    if (!res.ok) throw new Error();
-    const text = await res.text();
+    const text = await apiText(`/api/digest/${encodeURIComponent(name)}`);
     if (state.digest === name) {        // another digest, or the companies, may have been opened since
       body.innerHTML = markdown(plainDigest(text));
+      // one level under the view's own title: the digest's « # » is not a second h1 of the page
+      body.querySelectorAll("h1, h2, h3, h4").forEach((h) => h.setAttribute("aria-level", Number(h.tagName[1]) + 1));
       foldDigest(body, digestRun(name));
+      linkOffers(body);
     }
-  } catch {
-    if (state.digest === name) body.innerHTML = "<p>Impossible de lire ce résumé. Vérifie que Filon tourne toujours.</p>";
+  } catch (err) {
+    if (state.digest === name) body.innerHTML = `<p>Impossible de lire ce résumé (${esc(err.message)}).</p>`;
+  }
+}
+
+/** The offers a digest names, by title or by a structure that has only one card, become links to
+    their card (a real link too: ?fiche= opens it in a new tab). */
+const normName = (s) => fr(s).replace(/[\s\u00a0\u202f]+/g, " ").replace(/’/g, "'").replace(/[–—]/g, "-").trim();
+const loosePattern = (key) => [...key].map((c) => (c === " " ? "[\\s\\u00a0\\u202f]+" : c === "'" ? "['’]" : c === "-" ? "[-–—]" : c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))).join("");
+function linkOffers(body) {
+  const targets = new Map();
+  const perOrg = new Map();
+  items().forEach((i) => { const k = normName(orgShort(i)); perOrg.set(k, (perOrg.get(k) || 0) + 1); });
+  items().forEach((i) => { if (i.title.length >= 6) targets.set(normName(i.title), i.id); });
+  items().forEach((i) => {
+    const k = normName(orgShort(i));
+    if (k.length >= 3 && perOrg.get(k) === 1 && !targets.has(k)) targets.set(k, i.id);
+  });
+  if (!targets.size) return;
+  const keys = [...targets.keys()].sort((a, b) => b.length - a.length);
+  const re = new RegExp(`(?<![\\p{L}\\p{N}])(?:${keys.map(loosePattern).join("|")})(?![\\p{L}\\p{N}])`, "giu");
+  const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT, {
+    acceptNode: (n) => (n.parentElement.closest("a, button, code, summary, h1, h2, h3, h4, textarea") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+  });
+  const nodes = [];
+  while (walker.nextNode()) nodes.push(walker.currentNode);
+  for (const node of nodes) {
+    const text = node.nodeValue;
+    const frag = document.createDocumentFragment();
+    let last = 0, m;
+    re.lastIndex = 0;
+    while ((m = re.exec(text))) {
+      const id = targets.get(normName(m[0]));
+      if (!id) continue;
+      const a = document.createElement("a");
+      a.href = `?fiche=${encodeURIComponent(id)}`;
+      a.dataset.fiche = id;
+      a.title = "Ouvrir la fiche";
+      a.textContent = m[0];
+      frag.append(text.slice(last, m.index), a);
+      last = re.lastIndex;
+    }
+    if (!last) continue;
+    frag.append(text.slice(last));
+    node.replaceWith(frag);
   }
 }
 
 /* ---------- stats ---------- */
-/** Rows at zero are left out: a chart only draws what exists. */
+/** Rows at zero are left out: a chart only draws what exists. A list, read « label : number ». */
 function bars(rows) {
   rows = rows.filter((r) => r.value);
   const max = Math.max(1, ...rows.map((r) => r.value));
-  return rows.map((r) => `
-    <div class="bar-row">
-      <span class="bar-label" title="${esc(r.label)}">${esc(r.label)}</span>
-      <span class="bar-track" aria-hidden="true"><span class="bar-fill ${r.value ? "" : "zero"}" style="width:${(r.value / max) * 100}%"></span></span>
+  return `<ul class="bars">${rows.map((r) => `
+    <li class="bar-row">
+      <span class="bar-label" title="${esc(r.label)}">${esc(r.label)}<span class="visually-hidden"> : </span></span>
+      <span class="bar-track" aria-hidden="true"><span class="bar-fill" style="width:${(r.value / max) * 100}%"></span></span>
       <span class="bar-value">${r.value}</span>
-    </div>`).join("");
+    </li>`).join("")}</ul>`;
 }
 /** A chart, or one sentence when everything in it is zero. */
 function chartHTML(title, rows, empty) {
@@ -1154,6 +1630,12 @@ function renderStats() {
   const offers = all.filter((i) => i.kind === "offre");
   const contacts = all.filter((i) => i.kind === "contact");
   const todo = all.filter((i) => i.status === "a_faire").length;
+
+  if (!all.length) {
+    $("#stats").innerHTML = `<p class="stats-lead">Les chiffres apparaîtront avec tes premières fiches : celles que la veille trouve, et celles que tu ajoutes.</p>
+      <p><button class="btn primary" type="button" data-add-offer>Ajouter une offre</button></p>`;
+    return;
+  }
 
   // the summary, written: four figures in a sentence say more than four figures in boxes
   const split = !contacts.length ? (offers.length > 1 ? ", toutes des offres" : "") : !offers.length ? (contacts.length > 1 ? ", tous des contacts" : "")
@@ -1183,7 +1665,7 @@ function renderStats() {
     </div>
     ${bilanHTML(sent, answered)}
     ${besoinsHTML()}
-    ${tasteStatsHTML()}`;
+    ${state.data.affinity?.nSwipes ? tasteStatsHTML() : ""}`;
 }
 
 function questionsChartHTML(offers) {
@@ -1259,19 +1741,24 @@ function bilanHTML(sent, answered) {
     <section class="needs bilan">
       <h2>Ce qui obtient des réponses</h2>
       <p class="hint">Est-ce que la note de la veille et l’affinité du tri annoncent vraiment les réponses ? Une réponse, c’est un entretien, un refus ou une acceptation ; un entretien, une fiche passée « En discussion » ou avec un journal d’entretien.</p>
-      <p class="needs-todo">${esc(verdict)}${median != null ? ` Délai de réponse médian : ${plural(median, "jour", "jours")} (sur ${plural(delays.length, "réponse", "réponses")}), la relance automatique part à ${FOLLOW_UP_DAYS} jours.` : ""}</p>
+      <p class="needs-todo">${esc(verdict)}${median != null ? ` Délai de réponse médian : ${plural(median, "jour", "jours")} (sur ${plural(delays.length, "réponse", "réponses")}), le rappel de relance tombe à ${FOLLOW_UP_DAYS} jours.` : ""}</p>
       ${tables ? `<div class="bilan-grid">${tables}</div>` : ""}
     </section>`;
 }
 
 /* ---------- profil ---------- */
 let profilDirty = false;
+function setProfilDirty(on) {
+  profilDirty = on;
+  const b = $("#profil-save");
+  if (b) b.disabled = !on;
+}
 async function loadProfil() {
   try {
     const { text } = await api("/api/profil");
     $("#profil-text").value = text;
     $("#profil-preview").innerHTML = markdown(text);
-    profilDirty = false;
+    setProfilDirty(false);
     $("#profil-state").textContent = "";
   } catch (err) {
     $("#profil-state").textContent = `Lecture impossible : ${err.message}`;
@@ -1280,9 +1767,11 @@ async function loadProfil() {
 function setupProfil() {
   const ta = $("#profil-text");
   const preview = debounce(() => { $("#profil-preview").innerHTML = markdown(ta.value); }, 200);
-  ta.addEventListener("input", () => { profilDirty = true; $("#profil-state").textContent = "Modifications non enregistrées"; preview(); });
+  ta.addEventListener("input", () => { setProfilDirty(true); $("#profil-state").textContent = "Modifications non enregistrées"; preview(); });
+  setProfilDirty(false);
   const save = async () => {
-    try { await api("/api/profil", { text: ta.value }); profilDirty = false; $("#profil-state").textContent = "Enregistré"; toast("Profil enregistré"); }
+    if (!profilDirty) return;
+    try { await api("/api/profil", { text: ta.value }); setProfilDirty(false); $("#profil-state").textContent = "Enregistré"; toast("Profil enregistré"); }
     catch (err) { $("#profil-state").textContent = `Échec : ${err.message}`; }
   };
   $("#profil-save").addEventListener("click", save);
@@ -1292,13 +1781,13 @@ function setupProfil() {
 }
 
 /* ---------- views ---------- */
-function showView(view, { push = true } = {}) {
+function showView(view, { push = true, focus } = {}) {
   if (state.view === "profil" && view !== "profil" && profilDirty
       && !confirm("Le profil a des modifications non enregistrées. Quitter quand même ?")) {
     if (!push) history.pushState(null, "", "#profil");
     return;
   }
-  if (view !== "profil") profilDirty = false;
+  if (view !== "profil") setProfilDirty(false);
   state.view = view;
   document.querySelectorAll(".tab").forEach((t) => t.setAttribute("aria-current", t.dataset.view === view ? "page" : "false"));
   document.querySelectorAll(".view").forEach((v) => (v.hidden = v.id !== `view-${view}`));
@@ -1319,6 +1808,17 @@ function showView(view, { push = true } = {}) {
   if (view === "profil") renderProfilNeeds();
   if (view === "setup") renderSetup();
   if (push && location.hash.slice(1) !== view) history.pushState(null, "", `#${view}`);
+  // said and shown: the window's title, the tab in sight, and the focus on the view's title
+  // unless the change came from a tab (the keyboard stays there, the change is announced)
+  document.title = `${VIEW_TITLES[view] || "Filon"} · Filon`;
+  $(`.tab[data-view="${view}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  if (focus === undefined) focus = !document.activeElement?.closest?.(".tab");
+  if (focus) {
+    const v = $(`#view-${view}`);
+    const h = v?.querySelector("h1") || v;
+    if (h && !h.hasAttribute("tabindex")) h.tabIndex = -1;
+    h?.focus({ preventScroll: true });
+  } else if (VIEW_TITLES[view] && document.activeElement?.closest?.(".tab")) announce(VIEW_TITLES[view]);
 }
 
 /* ---------- theme ---------- */
@@ -1337,11 +1837,30 @@ function applyTheme(t) {
 /* ---------- keyboard ---------- */
 /** Typing text somewhere: a checkbox or a radio with focus does not count. */
 function typing() { return document.activeElement?.matches?.('textarea, select, input:not([type="checkbox"], [type="radio"])') ?? false; }
+/** In a text field, Ctrl+Z is the field's own undo. */
+const inText = () => document.activeElement?.matches?.('textarea, input:not([type="checkbox"], [type="radio"], [type="button"], [type="submit"])') ?? false;
+/** A field of the panel that was changed since it was drawn: Escape leaves it before closing anything. */
+function editedField(el) {
+  if (!el?.closest?.("#panel") || !el.matches("textarea, input, select")) return false;
+  if (el.matches("select")) return [...el.options].some((o) => o.selected !== o.defaultSelected);
+  if (el.matches('[type="checkbox"], [type="radio"]')) return false;
+  return el.value !== el.defaultValue;
+}
 function setupKeys() {
   document.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "z" && toastUndo && !inText()
+        && !document.body.classList.contains("tri-on") && !document.querySelector("dialog[open]")) {
+      e.preventDefault();
+      runUndo();
+      return;
+    }
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (document.querySelector("dialog[open]") || document.body.classList.contains("tri-on") || state.view === "setup") return;
-    if (e.key === "Escape" && state.openId) { closePanel(); return; }
+    if (e.key === "Escape" && state.openId) {
+      if (editedField(document.activeElement)) { document.activeElement.blur(); return; }   // a second Escape closes the card
+      closePanel();
+      return;
+    }
     if (state.view !== "board" || typing()) return;
     if (e.key === "/") { e.preventDefault(); $("#search").focus(); return; }
     if (e.key === "j" || e.key === "k") {
@@ -1360,14 +1879,102 @@ function setupKeys() {
   });
 }
 
+/** A group of role="radio" buttons answers the arrows like radio buttons: one tab stop (the
+    checked one), ← → ↑ ↓ Home End check the neighbour and move to it. */
+function setupRadioGroups() {
+  document.querySelectorAll('[role="radiogroup"]').forEach((g) => {
+    const radios = () => [...g.querySelectorAll('[role="radio"]')];
+    const sync = () => radios().forEach((r) => { r.tabIndex = r.getAttribute("aria-checked") === "true" ? 0 : -1; });
+    sync();
+    new MutationObserver(sync).observe(g, { attributes: true, subtree: true, attributeFilter: ["aria-checked"] });
+    g.addEventListener("keydown", (e) => {
+      const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+      if (step === undefined && e.key !== "Home" && e.key !== "End") return;
+      const list = radios(), i = list.indexOf(document.activeElement);
+      if (i < 0) return;
+      e.preventDefault();
+      const n = e.key === "Home" ? 0 : e.key === "End" ? list.length - 1 : (i + step + list.length) % list.length;
+      list[n].focus();
+      list[n].click();
+    });
+  });
+}
+
+/** Empty date fields carry « is-empty », so the style can tell « no date » from a date. */
+function markEmptyDates(root = document) {
+  root.querySelectorAll?.('input[type="date"]').forEach((d) => d.classList.toggle("is-empty", !d.value));
+}
+function setupEmptyDates() {
+  const one = (e) => { if (e.target.matches?.('input[type="date"]')) e.target.classList.toggle("is-empty", !e.target.value); };
+  document.addEventListener("input", one, true);
+  document.addEventListener("change", one, true);
+  document.addEventListener("reset", (e) => setTimeout(() => markEmptyDates(e.target)), true);
+  new MutationObserver((list) => list.forEach((m) => m.addedNodes.forEach((n) => { if (n.nodeType === 1) markEmptyDates(n.matches('input[type="date"]') ? n.parentNode : n); })))
+    .observe(document.body, { childList: true, subtree: true });
+  markEmptyDates();
+}
+
 /* ---------- boot ---------- */
 function measureMasthead() {
   const h = $(".masthead").getBoundingClientRect().height;
   document.documentElement.style.setProperty("--mh", `${Math.round(h)}px`);
 }
 
-async function refresh() { state.data = await api("/api/state"); renderBrand(); }
-const refreshItems = refresh;
+async function refresh() {
+  state.data = await api("/api/state");
+  todayBase = { server: state.data.today, local: isoDay(new Date()) };
+  renderBrand();
+  renderDataErrors();
+}
+const refreshItems = refresh;      // prep.js
+
+/** Read the state again and draw what is on screen with it (the panel keeps what is being typed). */
+async function reloadState() {
+  await flushSaves();
+  await refresh();
+  redrawView();
+}
+function redrawView() {
+  if (state.view === "board") renderBoard();
+  if (state.openId) renderPanel();
+  if (state.view === "stats") renderStats();
+  if (state.view === "entretiens" && !ent.practice) renderEntretiens();
+  if (state.view === "digests") renderDigestList();
+  updateTriButton();
+}
+
+/** What the server could not read in the data files (unreadable file, faulty CSV line, duplicate
+    id, unknown step): said in a banner on top of every view, the rest of Filon working as usual.
+    Each problem may be a sentence or an object ({fichier, ligne, message}). */
+function dataErrorLines(raw) {
+  if (!raw) return [];
+  const list = Array.isArray(raw) ? raw : typeof raw === "object" ? Object.entries(raw).map(([fichier, message]) => ({ fichier, message })) : [raw];
+  return list.map((e) => {
+    if (e == null || e === "") return "";
+    if (typeof e !== "object") return String(e);
+    const line = e.ligne ?? e.line;
+    const where = [e.fichier || e.file, line != null ? `ligne ${line}` : ""].filter(Boolean).join(", ");
+    let what = e.message ?? e.erreur ?? e.error ?? e.detail ?? e.texte ?? "";
+    if (typeof what !== "string") what = Array.isArray(what) ? what.join(" ; ") : JSON.stringify(what);
+    return where && what ? `${where} : ${what}` : where || what || JSON.stringify(e);
+  }).filter(Boolean);
+}
+function renderDataErrors() {
+  const lines = dataErrorLines(state.data?.dataErrors);
+  let el = $("#data-errors");
+  if (!lines.length) { el?.remove(); return; }
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "data-errors";
+    el.className = "data-errors";
+    el.setAttribute("role", "note");
+    $("#main").prepend(el);
+  }
+  const li = (l) => `<li>${esc(l)}</li>`;
+  el.innerHTML = `<p><strong>Filon n’a pas pu tout lire dans tes fichiers.</strong> Le reste marche normalement ; corrige ${lines.length > 1 ? "ces points" : "ce point"} dans le dossier de données, puis recharge la page.</p>
+    <ul>${lines.slice(0, 3).map(li).join("")}</ul>
+    ${lines.length > 3 ? `<details><summary>${plural(lines.length - 3, "autre problème", "autres problèmes")}</summary><ul>${lines.slice(3).map(li).join("")}</ul></details>` : ""}`;
+}
 
 function renderBrand() {
   const r = state.data.reglages || {};
@@ -1384,33 +1991,17 @@ function openFromLink(id) {
 }
 window.filonOpen = openFromLink;
 
-async function boot() {
-  applyTheme(localStorage.getItem("filon-theme") || "auto");
-  measureMasthead();
-  new ResizeObserver(() => { measureMasthead(); fitColumns(); }).observe($(".masthead"));
-  window.addEventListener("resize", debounce(fitColumns, 100));
+/** The day turns while the window stays open (overnight, after a sleep): read the state again and
+    draw everything with the new date, open panel included. */
+let shownDay = isoDay(new Date());
+async function checkDay() {
+  const day = isoDay(new Date());
+  if (day === shownDay || !state.data) return;
+  shownDay = day;
+  try { await reloadState(); } catch { redrawView(); }     // offline: at least the dates move on
+}
 
-  try {
-    await refresh();
-  } catch (err) {
-    $("#main").innerHTML = `<div class="prose"><h1>Filon ne répond pas</h1><p>Relance l’app depuis le menu des applications (« Filon »). Détail : ${esc(err.message)}.</p></div>`;
-    return;
-  }
-  state.prevVisit = state.data.suivi.last_visit;
-  const prev = state.prevVisit?.slice(0, 10);
-  $("#digest-dot").hidden = !(prev && state.data.digests.some((n) => (digestDate(n) || "") > prev));
-  api("/api/visit", {}).catch(() => {});
-
-  $("#theme-btn").addEventListener("click", () => {
-    const cur = localStorage.getItem("filon-theme") || "auto";
-    applyTheme(THEMES[(THEMES.indexOf(cur) + 1) % THEMES.length]);
-  });
-
-  document.querySelectorAll(".tab[data-view]").forEach((t) => t.addEventListener("click", () => showView(t.dataset.view)));
-  window.addEventListener("popstate", () => {
-    const v = location.hash.slice(1);
-    showView(VIEWS.includes(v) ? v : "board", { push: false });
-  });
+function setupBoard() {
   document.querySelectorAll("[data-kind]").forEach((b) => b.addEventListener("click", () => {
     state.kind = b.dataset.kind;
     document.querySelectorAll("[data-kind]").forEach((x) => x.setAttribute("aria-checked", x === b));
@@ -1425,6 +2016,13 @@ async function boot() {
     $("#pay-filter").value = "all"; $("#show-closed").checked = false;
     setSort("auto");
   });
+  $("#view-board").addEventListener("click", (e) => {
+    if (!e.target.closest("[data-clear-search]")) return;
+    $("#search").value = "";
+    state.query = "";
+    renderBoard();
+    $("#search").focus();
+  });
 
   $("#board").addEventListener("click", (e) => {
     if (e.target.closest("[data-show-closed]")) { $("#show-closed").checked = true; state.showClosed = true; renderBoard(); return; }
@@ -1434,7 +2032,9 @@ async function boot() {
   });
   $("#board").addEventListener("toggle", (e) => {
     const g = e.target.closest?.("[data-group]");
-    if (g) (g.open ? state.foldedGroups.delete(g.dataset.group) : state.foldedGroups.add(g.dataset.group));
+    if (!g) return;
+    if (g.dataset.autoOpen) { delete g.dataset.autoOpen; return; }    // opened to show the open card, not by hand
+    (g.open ? state.foldedGroups.delete(g.dataset.group) : state.foldedGroups.add(g.dataset.group));
   }, true);
   $("#table").addEventListener("click", (e) => {
     const s = e.target.closest("[data-sort]");
@@ -1445,7 +2045,7 @@ async function boot() {
   document.querySelectorAll("[data-layout]").forEach((b) => b.addEventListener("click", () => setLayout(b.dataset.layout)));
   const sortSelect = $("#sort-select");
   sortSelect.innerHTML = Object.entries(SORTS).map(([k, v]) => `<option value="${k}">${v.label}</option>`).join("");
-  if (!SORTS[state.sort]) state.sort = "auto";
+  if (!SORTS[state.sort]) { state.sort = "auto"; state.sortDir = 1; }
   sortSelect.value = state.sort;
   sortSelect.addEventListener("change", () => setSort(sortSelect.value));
   document.querySelectorAll("[data-layout]").forEach((x) => x.setAttribute("aria-checked", x.dataset.layout === state.layout));
@@ -1458,29 +2058,73 @@ async function boot() {
   const filters = $("#filters");
   document.addEventListener("click", (e) => { if (filters.open && !filters.contains(e.target)) filters.open = false; });
   filters.addEventListener("keydown", (e) => { if (e.key === "Escape" && filters.open) { e.stopPropagation(); filters.open = false; filters.querySelector("summary").focus(); } });
+}
+
+function setupDigests() {
   $("#digest-list").addEventListener("click", (e) => {
     const b = e.target.closest("[data-digest]");
     if (b) { showDigest(b.dataset.digest); $("#digest-body").focus(); }
   });
-  // the veille may have written new files while the tab was in the background
-  document.addEventListener("visibilitychange", async () => {
-    if (document.visibilityState !== "visible" || state.openId || profilDirty) return;
-    try {
-      await refresh();
-      if (state.view === "board") renderBoard();
-      if (state.view === "stats") renderStats();
-      if (state.view === "entretiens" && !ent.practice) renderEntretiens();
-      triAfterRefresh();
-    } catch { /* offline */ }
+  $("#digest-body").addEventListener("click", (e) => {
+    const a = e.target.closest("a[data-fiche]");
+    if (!a || e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return;   // Ctrl+click: a new tab, as for any link
+    e.preventDefault();
+    openFromLink(a.dataset.fiche);
   });
+}
+
+async function boot() {
+  applyTheme(localStorage.getItem("filon-theme") || "auto");
+  measureMasthead();
+  new ResizeObserver(() => { measureMasthead(); fitColumns(); }).observe($(".masthead"));
+  window.addEventListener("resize", debounce(fitColumns, 100));
+  $("#agenda").removeAttribute("aria-live");     // drawn again at each keystroke of a search: not a live region
+  const dot = $("#digest-dot");
+  if (dot && !dot.textContent.trim()) dot.innerHTML = '<span class="visually-hidden">, nouvelle veille</span>';
+
+  try {
+    await refresh();
+  } catch (err) {
+    $("#main").innerHTML = `<div class="prose"><h1>Filon ne répond pas</h1><p>Relance l’app depuis le menu des applications (« Filon »). Détail : ${esc(err.message)}.</p></div>`;
+    return;
+  }
+  state.prevVisit = state.data.suivi.last_visit;
+  const prev = state.prevVisit?.slice(0, 10);
+  dot.hidden = !(prev && state.data.digests.some((n) => (digestDate(n) || "") > prev));
+  api("/api/visit", {}).catch(() => {});
+
+  $("#theme-btn").addEventListener("click", () => {
+    const cur = localStorage.getItem("filon-theme") || "auto";
+    applyTheme(THEMES[(THEMES.indexOf(cur) + 1) % THEMES.length]);
+  });
+
+  document.querySelectorAll(".tab[data-view]").forEach((t) => t.addEventListener("click", () => showView(t.dataset.view)));
+  window.addEventListener("popstate", () => {
+    if (tri.open) closeTri();
+    const v = location.hash.slice(1);
+    showView(VIEWS.includes(v) ? v : "board", { push: false });
+  });
+  setupBoard();
+  setupDigests();
+  // the veille may have written new files while the window was in the background; the day may have turned
+  document.addEventListener("visibilitychange", async () => {
+    if (document.visibilityState !== "visible") return;
+    if (isoDay(new Date()) !== shownDay) return checkDay();
+    if (profilDirty) return;
+    try { await reloadState(); } catch { /* offline */ }
+  });
+  setInterval(checkDay, 60 * 1000);
+  window.addEventListener("pageshow", checkDay);
 
   setupDnD();
   setupPanelClicks();
   setupProfil();
   setupKeys();
+  setupRadioGroups();
+  setupEmptyDates();
   const initial = location.hash.slice(1);
   const configured = !!state.data.reglages?.configure_le;
-  showView(!configured ? "setup" : VIEWS.includes(initial) ? initial : "board", { push: false });
+  showView(!configured ? "setup" : VIEWS.includes(initial) ? initial : "board", { push: false, focus: false });
   const fiche = new URLSearchParams(location.search).get("fiche");
   setupTri();
   setupPrep();
@@ -1494,4 +2138,12 @@ async function boot() {
   }
 }
 
-boot();
+/** After every script of the page (fiche.js, tri.js… define what the first render uses). */
+function start() {
+  boot().catch((err) => {
+    console.error(err);
+    $("#main").innerHTML = `<div class="prose"><h1>Filon n’a pas pu démarrer</h1><p>Recharge la page ; si ça recommence, relance l’app depuis le menu des applications. Détail : ${esc(err.message)}.</p></div>`;
+  });
+}
+if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
+else start();

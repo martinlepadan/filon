@@ -1,5 +1,6 @@
 """Checking that offers are still online: career-site APIs, pacing per site, 429, error pages, aggregators."""
 
+import socket
 import threading
 import time
 import unittest
@@ -153,6 +154,22 @@ class AdressesPubliques(unittest.TestCase):
         with mock.patch.object(verifier._OPENER, "open") as o:
             self.assertEqual(verifier.fetch("http://127.0.0.1:8787/api/etat")[0], 0)
         o.assert_not_called()
+
+    def test_the_connected_address_is_checked_too(self):
+        """A name that resolves to a public address when checked, then to this machine (DNS rebinding)."""
+        srv = socket.socket()
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(1)
+        self.addCleanup(srv.close)
+        url = f"http://127.0.0.1:{srv.getsockname()[1]}/"
+        with mock.patch.object(verifier, "public_url", return_value=True):
+            status, body = verifier.fetch(url, retries=0)
+        self.assertEqual(status, 0)
+        srv.settimeout(1)
+        conn, _ = srv.accept()                      # the connection was made...
+        self.addCleanup(conn.close)
+        conn.settimeout(1)
+        self.assertEqual(conn.recv(100), b"")       # ...and closed before any request was sent
 
 
 class TitreErreur(unittest.TestCase):

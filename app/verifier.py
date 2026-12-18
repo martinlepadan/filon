@@ -28,6 +28,7 @@ Ne lit que des pages publiques ; n'envoie rien, ne remplit aucun formulaire.
 
 from __future__ import annotations
 
+import http.client
 import ipaddress
 import json
 import math
@@ -109,7 +110,40 @@ class _PublicRedirects(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-_OPENER = urllib.request.build_opener(_PublicRedirects)
+def _check_peer(conn: http.client.HTTPConnection) -> None:
+    """The address actually connected to, checked before anything is sent: the name could resolve to a
+    public address for public_url, then to this machine for the connection (DNS rebinding).
+    Through a proxy the peer is the proxy, which resolves the name itself: nothing to check here."""
+    if getattr(conn, "_tunnel_host", None):
+        return
+    if not ipaddress.ip_address(conn.sock.getpeername()[0].split("%")[0]).is_global:
+        conn.sock.close()
+        raise OSError("adresse non publique")
+
+
+class _CheckedHTTP(http.client.HTTPConnection):
+    def connect(self):
+        super().connect()
+        _check_peer(self)
+
+
+class _CheckedHTTPS(http.client.HTTPSConnection):
+    def connect(self):
+        super().connect()
+        _check_peer(self)
+
+
+class _HTTPHandler(urllib.request.HTTPHandler):
+    def http_open(self, req):
+        return self.do_open(_CheckedHTTP, req)
+
+
+class _HTTPSHandler(urllib.request.HTTPSHandler):
+    def https_open(self, req):
+        return self.do_open(_CheckedHTTPS, req, context=self._context)
+
+
+_OPENER = urllib.request.build_opener(_PublicRedirects, _HTTPHandler, _HTTPSHandler)
 
 
 def _open(url: str, limit: int, data: dict | None, retries: int, accept: str | None) -> tuple[int, str, str]:
@@ -135,7 +169,7 @@ def _open(url: str, limit: int, data: dict | None, retries: int, accept: str | N
                 continue
             return e.code, "", url
         except Exception as e:  # timeout, DNS, TLS
-            return 0, type(e).__name__, url
+            return 0, "adresse non publique" if "adresse non publique" in str(e) else type(e).__name__, url
     return 0, "trop d'essais", url
 
 

@@ -31,7 +31,8 @@ class Garde(unittest.TestCase):
         return '"deny"' in out.stdout
 
     def test_project_is_free(self):
-        for cmd in ["ls app", f"cat {self.project}/app/x.py", "grep -rn foo app", "python3 app/entreprises.py --json", "git status"]:
+        for cmd in ["ls app", f"cat {self.project}/app/x.py", "grep -rn foo app", "python3 app/entreprises.py --json", "git status",
+                    f"cd {self.tmp.name}/dl; python3 ../txt.py page.html"]:                 # « .. » read from where cd went
             self.assertFalse(self.refused("Bash", command=cmd), cmd)
         self.assertFalse(self.refused("Read", file_path=str(self.project / "app" / "x.py")))
         self.assertFalse(self.refused("Grep", pattern="x", path="app"))
@@ -39,7 +40,7 @@ class Garde(unittest.TestCase):
     def test_protected_folders_are_refused(self):
         for cmd in ["cat ../carte.pdf", "cd .. && ls", f"ls {self.root}/stage", f"cat {self.root}/stage/*.pdf",
                     f"python3 -c \"open('{self.root}/stage/carte.pdf')\"", f"cat {self.project}/../carte.pdf",
-                    f"grep -r passeport {self.root.parent}", "cat donnees/pieces/cv.pdf", "ls donnees/sauvegardes"]:
+                    f"grep -r passeport {self.root.parent}", "cd app && cat ../../carte.pdf", "cat donnees/pieces/cv.pdf", "ls donnees/sauvegardes"]:
             self.assertTrue(self.refused("Bash", command=cmd), cmd)
         self.assertTrue(self.refused("Read", file_path=str(self.root / "stage" / "sous" / "photo.png")))
         self.assertTrue(self.refused("Read", file_path=str(self.project / "donnees" / "pieces" / "a.pdf")))

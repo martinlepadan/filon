@@ -78,11 +78,22 @@ def check_command(cmd: str, cwd: str, project: str, always: list[str], listed: l
             rest = re.match(r"[^\s'\"`;|&)>]*", text[m.start():])[0]
             if blocked(rest, project, always, listed):
                 return root
-    # 2. every word that looks like a path, relative ones included (« .. », « donnees/pieces/x »)
-    try:
-        words = shlex.split(text, comments=False, posix=True)
-    except ValueError:
-        words = text.split()
+    # 2. every word that looks like a path, relative ones included (« .. », « donnees/pieces/x »), read from
+    # the folder the command is in at that point: « cd /tmp/x; cat ../y » reads /tmp/y
+    for segment in re.split(r"&&|\|\||[;\n|&]", text):
+        try:
+            words = shlex.split(segment, comments=False, posix=True)
+        except ValueError:
+            words = segment.split()
+        if (r := check_words(words, text, cwd, project, always, listed)):
+            return r
+        if len(words) >= 2 and words[0] in ("cd", "pushd"):
+            target = os.path.expanduser(words[-1])
+            cwd = os.path.realpath(target if os.path.isabs(target) else os.path.join(cwd, target))
+    return None
+
+
+def check_words(words: list[str], text: str, cwd: str, project: str, always: list[str], listed: list[str]) -> str | None:
     for word in words:
         for part in re.split(r"[=:,]", word) if "=" in word or ":" in word else [word]:
             if part and ("/" in part or part.startswith(".") or part in ("~",)):

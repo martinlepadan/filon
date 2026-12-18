@@ -28,9 +28,11 @@ Ne lit que des pages publiques ; n'envoie rien, ne remplit aucun formulaire.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import math
 import re
+import socket
 import sys
 import time
 import urllib.error
@@ -87,8 +89,33 @@ def retry_after(value: str | None, attempt: int) -> float:
     return min(max(wait, 1.0), MAX_WAIT)
 
 
+def public_url(url: str) -> bool:
+    """http(s) towards public addresses only. This script runs outside Claude's sandbox and reads its
+    addresses from the data folder: no file://, and nothing on this machine or the local network."""
+    parts = urlsplit(url)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        return False
+    try:
+        infos = socket.getaddrinfo(parts.hostname, parts.port or None, proto=socket.IPPROTO_TCP)
+    except (OSError, UnicodeError, ValueError):
+        return False
+    return all(ipaddress.ip_address(i[4][0].split("%")[0]).is_global for i in infos)
+
+
+class _PublicRedirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not public_url(newurl):
+            raise urllib.error.URLError("redirection vers une adresse non publique")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_OPENER = urllib.request.build_opener(_PublicRedirects)
+
+
 def _open(url: str, limit: int, data: dict | None, retries: int, accept: str | None) -> tuple[int, str, str]:
     """(status, body, final address after redirects). data: a JSON body, sent by POST."""
+    if not public_url(url):
+        return 0, "adresse non publique", url
     headers = {"User-Agent": UA, "Accept-Language": "fr,en;q=0.8"}
     if accept:
         headers["Accept"] = accept
@@ -100,7 +127,7 @@ def _open(url: str, limit: int, data: dict | None, retries: int, accept: str | N
     req = urllib.request.Request(url, data=payload, headers=headers, method="POST" if payload is not None else "GET")
     for attempt in range(retries + 1):
         try:
-            with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+            with _OPENER.open(req, timeout=TIMEOUT) as r:
                 return r.status, r.read(limit).decode("utf-8", "replace"), r.geturl()
         except urllib.error.HTTPError as e:
             if e.code in (429, 503) and attempt < retries:

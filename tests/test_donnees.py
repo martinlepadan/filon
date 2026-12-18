@@ -394,6 +394,17 @@ class Alerts(unittest.TestCase):
         self.assertIn("offre:o-1", self.run_alerte(True))
         self.assertIn("offre:o-1", self.run_alerte(None))           # not installed: nothing to retry
 
+    def test_the_waiting_process_runs_only_notify_send(self):
+        ran = []
+        fake = lambda cmd, **_: ran.append(cmd) or mock.Mock(stdout="")    # noqa: E731
+        with mock.patch.object(alerte.subprocess, "run", side_effect=fake), \
+                mock.patch("sys.argv", ["alerte.py", "--attendre", "o-1", "--", "touch", "/tmp/x"]):
+            alerte.main()                                       # a command given on the line is never run
+        with mock.patch.object(alerte.subprocess, "run", side_effect=fake):
+            self.assertEqual(alerte.wait_for_click("../x", "normal", "t", "b"), 2)   # not a card id
+        self.assertEqual([c[0] for c in ran], ["notify-send"])
+        self.assertEqual(ran[0][-3:], ["--", "touch", "/tmp/x"])             # words only, after « -- »
+
 
 if __name__ == "__main__":
     unittest.main()

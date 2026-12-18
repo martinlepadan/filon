@@ -76,14 +76,13 @@ def notify(urgency: str, title: str, body: str, card: str | None = None) -> bool
     (notify-send --wait), then opens Filon on that card. It ends when the notification is closed."""
     if not shutil.which("notify-send"):
         return None
-    cmd = ["notify-send", "-a", "Filon", "-u", urgency, "-i", "mail-message-new", title, body]
     if not card:
         try:
-            return subprocess.run(cmd, capture_output=True, timeout=10).returncode == 0
+            return subprocess.run(notify_command(urgency, title, body), capture_output=True, timeout=10).returncode == 0
         except (OSError, subprocess.TimeoutExpired):
             return False
-    try:
-        subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--attendre", card, "--", *cmd],
+    try:   # the waiting process gets the words only, and builds its notify-send call itself
+        subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--attendre", card, urgency, title, body],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     except OSError:
         return False
@@ -103,16 +102,27 @@ def open_card(card: str) -> None:
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-def wait_for_click(card: str, cmd: list[str]) -> int:
-    r = subprocess.run([*cmd[:1], "--action=ouvrir=Ouvrir dans Filon", "--wait", *cmd[1:]], capture_output=True, text=True)
+URGENCIES = ("low", "normal", "critical")
+
+
+def notify_command(urgency: str, title: str, body: str, wait: bool = False) -> list[str]:
+    """The notify-send call, always built here: nothing from the command line is ever run."""
+    return ["notify-send", "-a", "Filon", "-u", urgency if urgency in URGENCIES else "normal", "-i", "mail-message-new",
+            *(["--action=ouvrir=Ouvrir dans Filon", "--wait"] if wait else []), "--", title, body]
+
+
+def wait_for_click(card: str, urgency: str, title: str, body: str) -> int:
+    if not server.ID_RE.fullmatch(card):
+        return 2
+    r = subprocess.run(notify_command(urgency, title, body, wait=True), capture_output=True, text=True)
     if r.stdout.strip() == "ouvrir":
         open_card(card)
     return 0
 
 
 def main() -> int:
-    if len(sys.argv) > 3 and sys.argv[1] == "--attendre" and sys.argv[3] == "--":
-        return wait_for_click(sys.argv[2], sys.argv[4:])
+    if len(sys.argv) == 6 and sys.argv[1] == "--attendre":
+        return wait_for_click(*sys.argv[2:6])
     dry = "--dry-run" in sys.argv
     data = server.load_json(ALERTES, {}, server._dict_of("vus"))
     first_run = "vus" not in data

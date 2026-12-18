@@ -140,6 +140,21 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class AdressesPubliques(unittest.TestCase):
+    """The script runs outside Claude's sandbox: only public web addresses are opened."""
+
+    def test_local_files_and_addresses_are_refused(self):
+        for url in ("file:///etc/passwd", "http://127.0.0.1:8787/api/etat", "http://[::1]/", "http://10.0.0.2/",
+                    "http://192.168.1.1/", "http://169.254.169.254/latest/", "ftp://8.8.8.8/", "http:///x"):
+            self.assertFalse(verifier.public_url(url), url)
+        self.assertTrue(verifier.public_url("https://8.8.8.8/emplois"))
+
+    def test_nothing_is_opened_for_a_refused_address(self):
+        with mock.patch.object(verifier._OPENER, "open") as o:
+            self.assertEqual(verifier.fetch("http://127.0.0.1:8787/api/etat")[0], 0)
+        o.assert_not_called()
+
+
 class TitreErreur(unittest.TestCase):
     def test_error_titles_and_long_titles(self):
         import time

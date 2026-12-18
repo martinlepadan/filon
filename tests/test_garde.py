@@ -46,6 +46,8 @@ class Garde(unittest.TestCase):
                     'echo "x; cd /tmp ;" ; cat ../carte.pdf', "(cd /tmp); cat ../carte.pdf", "cd /tmp & cat ../carte.pdf",
                     'echo "a\nb"; cat ../carte.pdf', "echo a#; cat ../carte.pdf", "(cd donnees && cat pieces/cv.pdf)",
                     "echo l'app; cd /tmp; cat ../carte.pdf", "cd donnees | cat pieces/cv.pdf",
+                    "false && cd /tmp; cat ../carte.pdf", "if false; then\ncd /tmp\nfi\ncat ../carte.pdf",
+                    "cat <<FIN\ncd /tmp\nFIN\ncat ../carte.pdf", "cat '../carte.pdf", "cd /tmp /usr; cat ../carte.pdf",
                     "cat donnees/pieces/cv.pdf", "ls donnees/sauvegardes"]:
             self.assertTrue(self.refused("Bash", command=cmd), cmd)
         self.assertTrue(self.refused("Read", file_path=str(self.root / "stage" / "sous" / "photo.png")))

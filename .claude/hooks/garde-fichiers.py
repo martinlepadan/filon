@@ -92,7 +92,9 @@ def check_command(cmd: str, cwd: str, project: str, always: list[str], listed: l
     segments: list[tuple[list[str], str]] = []
     if tokens is None:                                     # cut without quotes: more pieces, never fewer checks
         parts = re.split(r"(&&|\|\||[;\n|&()])", text)
-        segments = [(parts[k].split(), parts[k + 1] if k + 1 < len(parts) else "") for k in range(0, len(parts), 2)]
+        unquote = lambda w: re.sub(r"[\\'\"]", "", w)     # noqa: E731  each word checked as written and unquoted
+        segments = [(sum(([w, unquote(w)] for w in parts[k].split()), []), parts[k + 1] if k + 1 < len(parts) else "")
+                    for k in range(0, len(parts), 2)]
     else:
         current: list[str] = []
         for t in tokens:
@@ -102,21 +104,32 @@ def check_command(cmd: str, cwd: str, project: str, always: list[str], listed: l
             else:
                 current.append(t)
         segments.append((current, ""))
-    # A cd is only believed (the old folder dropped) when the command was read with its quotes, has no subshell,
-    # $( ), backquotes or braces, the folder exists, and the next part cannot run if cd failed. Any other cd
-    # adds its folder to those checked: a path must be allowed from every folder the shell may be in.
-    plain = tokens is not None and not any(t in ("(", ")", "{", "}") for t in tokens) and "`" not in text and "$(" not in text
+    # A cd is only believed (the old folder dropped) in the plainest case: the command was read with its quotes,
+    # has no subshell, $( ), backquotes, braces, heredoc or shell keyword (if, for, while…); every part before
+    # it is joined by « ; » (so the cd surely runs); it names one existing folder; and the next part cannot run
+    # if it failed. Any other cd adds its folder to those checked: a path must be allowed from every folder
+    # the shell may be in.
+    plain = (tokens is not None and "`" not in text and "$(" not in text and "<<" not in text
+             and not any(t in ("(", ")", "{", "}") or t in SHELL_WORDS for t in tokens))
     cwds = [cwd]
+    runs_surely = True                                     # every separator so far was « ; »
     for words, after in segments:
         for here in cwds:
             if (r := check_words(words, text, here, project, always, listed)):
                 return r
         if len(words) >= 2 and words[0] in ("cd", "pushd"):
-            target = os.path.expanduser(words[-1])
+            args = [w for w in words[1:] if not w.startswith("-")]
+            target = os.path.expanduser(args[-1] if args else words[-1])
             new = [os.path.realpath(target if os.path.isabs(target) else os.path.join(c, target)) for c in cwds]
-            sure = plain and after in ("&&", ";", "") and all(os.path.isdir(n) and os.access(n, os.X_OK) for n in new)
+            sure = (plain and runs_surely and len(args) == 1 and after in ("&&", ";", "")
+                    and all(os.path.isdir(n) and os.access(n, os.X_OK) for n in new))
             cwds = list(dict.fromkeys(new if sure else cwds + new))
+        runs_surely = runs_surely and after in (";", "")
     return None
+
+
+SHELL_WORDS = {"if", "then", "else", "elif", "fi", "for", "while", "until", "do", "done", "case", "esac",
+               "select", "function", "!", "time", "coproc"}
 
 
 def check_words(words: list[str], text: str, cwd: str, project: str, always: list[str], listed: list[str]) -> str | None:

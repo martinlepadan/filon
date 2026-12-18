@@ -90,6 +90,7 @@ SENIOR = r"\b(senior|lead|principal|staff|head|director|directeur|directrice|man
 SPACING = 0.5        # seconds between two requests to the same site
 WD_PAGES = 3         # Workday answers 20 offers a page: 60 at most, to stay under its rate limit
 WD_SPACING = 1.0
+SR_PAGES = 5         # SmartRecruiters answers 100 offers a page: 500 at most
 
 # Places that belong to a wanted place: a city's suburbs, a region's cities. Generic French geography,
 # used only to widen the zone of the settings (« lieux »), never to narrow it.
@@ -470,6 +471,29 @@ def read_workday(slug: str, fetch, settings: dict) -> tuple[list[dict], str | No
     return offers, None, remark
 
 
+def _smartrecruiters_pages(slug: str, first: dict, fetch) -> tuple[dict, str | None]:
+    """SmartRecruiters answers 100 offers a page: the next pages, up to SR_PAGES. A page that fails ends
+    the reading, what was read is kept, with a remark."""
+    content = list(first.get("content") or [])
+    total = first.get("totalFound") or 0
+    for page in range(1, SR_PAGES):
+        if len(content) >= total:
+            break
+        time.sleep(SPACING)
+        code, body = fetch(f"{api_url('smartrecruiters', slug)}&offset={100 * page}")
+        more = []
+        if code == 200:
+            try:
+                more = json.loads(body).get("content") or []
+            except (json.JSONDecodeError, AttributeError):
+                pass
+        if not more:
+            break
+        content += more
+    remark = f"{total} offres en ligne, {len(content)} lues" if total > len(content) else None
+    return {**first, "content": content}, remark
+
+
 def read(c: dict, fetch, settings: dict) -> tuple[list[dict], str | None, str | None]:
     """(offers, error, remark) for one followed company."""
     try:
@@ -480,8 +504,8 @@ def read(c: dict, fetch, settings: dict) -> tuple[list[dict], str | None, str | 
             return [], _http_error(code, body), None
         data = body if c["ats"] in TEXT_SITES else json.loads(body)
         remark = None
-        if c["ats"] == "smartrecruiters" and (data.get("totalFound") or 0) > len(data.get("content") or []):
-            remark = f"{data['totalFound']} offres en ligne, {len(data.get('content') or [])} lues"
+        if c["ats"] == "smartrecruiters":
+            data, remark = _smartrecruiters_pages(c["slug"], data, fetch)
         return parse(c["ats"], data, c["slug"]), None, remark
     except (json.JSONDecodeError, ElementTree.ParseError, AttributeError, TypeError, KeyError, ValueError):
         return [], "réponse illisible", None

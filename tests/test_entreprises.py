@@ -296,3 +296,29 @@ class Workable(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SmartRecruitersPages(unittest.TestCase):
+    """100 offers a page: the next pages are read too, up to SR_PAGES."""
+
+    def page(self, start, n):
+        return json.dumps({"totalFound": 238, "content": [
+            {"id": str(i), "name": f"Poste {i}", "company": {"identifier": "Acme"}, "location": {"city": "Montpellier"}}
+            for i in range(start, start + n)]})
+
+    def test_every_page_is_read(self):
+        base = "https://api.smartrecruiters.com/v1/companies/Acme/postings?limit=100"
+        fake = Fake({base: (200, self.page(0, 100)), base + "&offset=100": (200, self.page(100, 100)),
+                     base + "&offset=200": (200, self.page(200, 38))})
+        with mock.patch.object(entreprises.time, "sleep"):
+            offers, error, remark = entreprises.read({"ats": "smartrecruiters", "slug": "Acme"}, fake, SETTINGS)
+        self.assertEqual((len(offers), error, remark), (238, None, None))
+        self.assertEqual(len(fake.calls), 3)
+
+    def test_a_failed_page_keeps_what_was_read(self):
+        base = "https://api.smartrecruiters.com/v1/companies/Acme/postings?limit=100"
+        fake = Fake({base: (200, self.page(0, 100)), base + "&offset=100": (429, "")})
+        with mock.patch.object(entreprises.time, "sleep"):
+            offers, error, remark = entreprises.read({"ats": "smartrecruiters", "slug": "Acme"}, fake, SETTINGS)
+        self.assertEqual((len(offers), error), (100, None))
+        self.assertEqual(remark, "238 offres en ligne, 100 lues")

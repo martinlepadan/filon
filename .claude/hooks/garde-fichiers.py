@@ -14,12 +14,16 @@ a web page that gives orders to the veille, not a sandbox: a command built to hi
 from __future__ import annotations
 
 import glob
+import itertools
 import json
 import os
 import re
 import shlex
+import signal
 import sys
 
+MAX_FOLDERS = 64           # folders a command may cd into; above, refused (a hook that times out lets the command run)
+MAX_GLOB = 500             # glob matches looked at
 RECURSIVE = re.compile(r"(^|[\s;&|(])(find|fd|fdfind|rg|ag|tree|du|tar|zip|rsync|locate|updatedb|grep\s+(-\w*[rR]|--recursive)"
                        r"|ls\s+(-\w*R|--recursive)|cp\s+(-\w*[rRa]))\b")
 
@@ -63,7 +67,7 @@ def check_path(raw: str, cwd: str, project: str, always: list[str], listed: list
     raw = os.path.expanduser(os.path.expandvars(raw))
     path = raw if os.path.isabs(raw) else os.path.join(cwd, raw)
     if any(c in raw for c in "*?["):
-        matches = glob.glob(path, recursive=True)[:500] or [path.split("*")[0].split("?")[0].split("[")[0] or "/"]
+        matches = list(itertools.islice(glob.iglob(path, recursive=True), MAX_GLOB)) or [path.split("*")[0].split("?")[0].split("[")[0] or "/"]
         return next((r for m in matches if (r := blocked(m, project, always, listed))), None)
     return blocked(path, project, always, listed)
 
@@ -117,6 +121,8 @@ def check_command(cmd: str, cwd: str, project: str, always: list[str], listed: l
                     joined = target if os.path.isabs(target) else os.path.join(c, target)
                     cwds += [os.path.normpath(joined), os.path.realpath(joined)]
             cwds = list(dict.fromkeys(cwds))
+            if len(cwds) > MAX_FOLDERS:                    # too many to check in time: refused, never let through
+                return "(commande trop complexe à vérifier)"
     return None
 
 
@@ -140,6 +146,11 @@ def main() -> None:
     cwd = os.path.realpath(data.get("cwd") or project)
     always, listed = roots(project)
     found = None
+
+    def too_long(*_):
+        raise TimeoutError
+    signal.signal(signal.SIGALRM, too_long)
+    signal.alarm(6)                          # under the hook's 10 s: past it the command would run unchecked
     try:
         if tool == "Bash":
             found = check_command(str(args.get("command", "")), cwd, project, always, listed)
@@ -149,10 +160,8 @@ def main() -> None:
                     found = found or check_path(str(args[key]), cwd, project, always, listed)
             if tool == "Glob" and args.get("pattern") and os.path.isabs(str(args["pattern"])):
                 found = found or check_path(str(args["pattern"]), cwd, project, always, listed)
-    except Exception:                       # never let a bug in this guard open the door: refuse if in doubt
-        blob = json.dumps(args)
-        if ".." in blob or any(root in blob for root in always + listed):
-            found = "(chemin non analysable)"
+    except Exception:                       # never let a bug in this guard open the door: refused
+        found = "(commande non analysable)"
     if found:
         print(json.dumps({"hookSpecificOutput": {
             "hookEventName": "PreToolUse", "permissionDecision": "deny",

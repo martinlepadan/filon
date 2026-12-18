@@ -49,6 +49,7 @@ class Garde(unittest.TestCase):
                     "false && cd /tmp; cat ../carte.pdf", "if false; then\ncd /tmp\nfi\ncat ../carte.pdf",
                     "cat <<FIN\ncd /tmp\nFIN\ncat ../carte.pdf", "cat '../carte.pdf", "cd /tmp /usr; cat ../carte.pdf",
                     "cd /tmp -x && cat ../carte.pdf", "cd /tmp && cat ../carte.pdf",   # a cd never drops the start folder
+                    "; ".join(["cd a b c d e f"] * 12) + "; ls",                                  # too many folders: refused
 "cd tmp && cat ../carte.pdf", "cd /tmp; cat ../carte.pdf",
                     "cat donnees/pieces/cv.pdf", "ls donnees/sauvegardes"]:
             self.assertTrue(self.refused("Bash", command=cmd), cmd)

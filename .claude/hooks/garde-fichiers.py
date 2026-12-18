@@ -140,13 +140,15 @@ def check_words(words: list[str], text: str, cwd: str, project: str, always: lis
 
 
 def deny(found: str) -> None:
-    """Write the refusal and stop at once: nothing after this can let the command through."""
-    sys.stdout.write(json.dumps({"hookSpecificOutput": {
-        "hookEventName": "PreToolUse", "permissionDecision": "deny",
-        "permissionDecisionReason": f"Dossier protégé ({found}) : Filon n'y touche pas. Si c'est voulu, "
-                                    "fais-le toi-même, hors de Claude."}}, ensure_ascii=False) + "\n")
-    sys.stdout.flush()
-    os._exit(0)
+    """Refuse and stop at once. Exit code 2 blocks the tool whatever else was written, and the reason goes to
+    Claude on stderr: the refusal does not depend on anything being read on stdout."""
+    signal.signal(signal.SIGALRM, signal.SIG_IGN)      # the timer cannot fire in the middle of a refusal
+    signal.alarm(0)
+    try:
+        os.write(2, (f"Dossier protégé ({found}) : Filon n'y touche pas. Si c'est voulu, "
+                     "fais-le toi-même, hors de Claude.\n").encode("utf-8"))
+    finally:
+        os._exit(2)
 
 
 def main() -> None:

@@ -28,8 +28,8 @@ class Garde(unittest.TestCase):
         out = subprocess.run([sys.executable, str(HOOK)], capture_output=True, text=True,
                              input=json.dumps({"tool_name": tool, "tool_input": args, "cwd": str(self.project)}),
                              env={**os.environ, "CLAUDE_PROJECT_DIR": str(self.project)})
-        self.assertEqual(out.returncode, 0, out.stderr)
-        return '"deny"' in out.stdout
+        self.assertIn(out.returncode, (0, 2), out.stderr)
+        return out.returncode == 2 and "Dossier protégé" in out.stderr
 
     def test_project_is_free(self):
         for cmd in ["ls app", f"cat {self.project}/app/x.py", "grep -rn foo app", "python3 app/entreprises.py --json", "git status",

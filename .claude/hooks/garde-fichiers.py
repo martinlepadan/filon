@@ -79,8 +79,7 @@ def check_command(cmd: str, cwd: str, project: str, always: list[str], listed: l
             if blocked(rest, project, always, listed):
                 return root
     # 2. every word that looks like a path, relative ones included (« .. », « donnees/pieces/x »), read from
-    # the folders the command may be in at that point: « cd /tmp/x; cat ../y » reads /tmp/y. A cd that may fail
-    # or not carry over (missing folder, « || », a pipe, « & ») keeps the old folder too, and each one is checked.
+    # every folder the command may be in at that point (the one it starts in, and those a cd may lead to).
     # The command is cut on its operators by a lexer that knows quotes: a « ; cd /tmp ; » inside a string is not a cd.
     try:
         lex = shlex.shlex(text.replace("\n", ";"), posix=True, punctuation_chars=True)
@@ -104,39 +103,21 @@ def check_command(cmd: str, cwd: str, project: str, always: list[str], listed: l
             else:
                 current.append(t)
         segments.append((current, ""))
-    # A cd is only believed (the old folder dropped) in the plainest case: the command was read with its quotes,
-    # has no subshell, $( ), backquotes, braces, heredoc or shell keyword (if, for, while…); every part before
-    # it is joined by « ; » (so the cd surely runs); it names one existing folder, by an absolute or ./ path
-    # (CDPATH cannot send it elsewhere); and it is followed by « && » (the rest runs only if it worked). Any other cd adds its folder to those checked: a path must be allowed from every folder
-    # the shell may be in.
-    plain = (tokens is not None and "`" not in text and "$(" not in text and "<<" not in text
-             and not any(t in ("(", ")", "{", "}") or t in SHELL_WORDS for t in tokens))
+    # A cd never drops a folder: it only adds the ones it may lead to (as bash reads the path, and as the disk
+    # does, through links). Every path is checked from every folder the shell may be in at that point, so a cd
+    # that fails, is skipped by a condition, or runs in a subshell cannot hide where a path really points.
     cwds = [cwd]
-    runs_surely = True                                     # every separator so far was « ; »
-    for words, after in segments:
+    for words, _after in segments:
         for here in cwds:
             if (r := check_words(words, text, here, project, always, listed)):
                 return r
         if len(words) >= 2 and words[0] in ("cd", "pushd"):
-            rest = words[1:]
-            while rest[:-1] and rest[0] in ("-L", "-P", "-e", "-@"):
-                rest = rest[1:]
-            if rest[:-1] == ["--"]:
-                rest = rest[1:]
-            # one operand and nothing else; a path that CDPATH cannot redirect; the next part runs only if cd worked
-            one = len(rest) == 1 and not rest[0].startswith("-")
-            target = os.path.expanduser(rest[-1])
-            new = [os.path.realpath(target if os.path.isabs(target) else os.path.join(c, target)) for c in cwds]
-            sure = (plain and runs_surely and one and after in ("&&", "")
-                    and (os.path.isabs(target) or target.startswith(("./", "../")))
-                    and all(os.path.isdir(n) and os.access(n, os.X_OK) for n in new))
-            cwds = list(dict.fromkeys(new if sure else cwds + new))
-        runs_surely = runs_surely and after in (";", "")
+            for target in (os.path.expanduser(w) for w in words[1:] if w != "--"):
+                for c in list(cwds):
+                    joined = target if os.path.isabs(target) else os.path.join(c, target)
+                    cwds += [os.path.normpath(joined), os.path.realpath(joined)]
+            cwds = list(dict.fromkeys(cwds))
     return None
-
-
-SHELL_WORDS = {"if", "then", "else", "elif", "fi", "for", "while", "until", "do", "done", "case", "esac",
-               "select", "function", "!", "time", "coproc"}
 
 
 def check_words(words: list[str], text: str, cwd: str, project: str, always: list[str], listed: list[str]) -> str | None:

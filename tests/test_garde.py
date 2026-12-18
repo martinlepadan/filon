@@ -33,7 +33,7 @@ class Garde(unittest.TestCase):
 
     def test_project_is_free(self):
         for cmd in ["ls app", f"cat {self.project}/app/x.py", "grep -rn foo app", "python3 app/entreprises.py --json", "git status",
-                    f"cd {self.tmp.name}/dl && python3 ../txt.py page.html"]:                 # « .. » read from where cd went
+                    f"cd {self.tmp.name}/dl && python3 {self.tmp.name}/txt.py page.html"]:
             self.assertFalse(self.refused("Bash", command=cmd), cmd)
         self.assertFalse(self.refused("Read", file_path=str(self.project / "app" / "x.py")))
         self.assertFalse(self.refused("Grep", pattern="x", path="app"))
@@ -48,7 +48,8 @@ class Garde(unittest.TestCase):
                     "echo l'app; cd /tmp; cat ../carte.pdf", "cd donnees | cat pieces/cv.pdf",
                     "false && cd /tmp; cat ../carte.pdf", "if false; then\ncd /tmp\nfi\ncat ../carte.pdf",
                     "cat <<FIN\ncd /tmp\nFIN\ncat ../carte.pdf", "cat '../carte.pdf", "cd /tmp /usr; cat ../carte.pdf",
-                    "cd /tmp -x && cat ../carte.pdf", "cd tmp && cat ../carte.pdf", "cd /tmp; cat ../carte.pdf",
+                    "cd /tmp -x && cat ../carte.pdf", "cd /tmp && cat ../carte.pdf",   # a cd never drops the start folder
+"cd tmp && cat ../carte.pdf", "cd /tmp; cat ../carte.pdf",
                     "cat donnees/pieces/cv.pdf", "ls donnees/sauvegardes"]:
             self.assertTrue(self.refused("Bash", command=cmd), cmd)
         self.assertTrue(self.refused("Read", file_path=str(self.root / "stage" / "sous" / "photo.png")))

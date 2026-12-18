@@ -1,4 +1,4 @@
-"""Checking that offers are still online: career-site APIs, pacing per site, 429."""
+"""Checking that offers are still online: career-site APIs, pacing per site, 429, error pages, aggregators."""
 
 import threading
 import time
@@ -58,6 +58,82 @@ class Pacing(unittest.TestCase):
         self.assertEqual(verifier.retry_after("Wed, 21 Oct 2026 07:28:00 GMT", 0), 10)
         self.assertEqual(verifier.retry_after("nan", 0), 10)
         self.assertEqual(verifier.retry_after("inf", 1), 20)
+
+    def test_after_a_429_the_site_is_left_alone(self):
+        urls = [WD, WD.replace("REQ-1", "REQ-2"), WD.replace("REQ-1", "REQ-3")]
+        with mock.patch.object(verifier, "fetch", return_value=(429, "")) as f, mock.patch.object(verifier, "SPACING", 0):
+            out = verifier.check_all(urls)
+        self.assertEqual(f.call_count, 1)
+        self.assertEqual({r["etat"] for r in out}, {"inconnu"})
+        self.assertIn("pas redemandé", out[2]["detail"])
+
+    def test_no_new_try_on_workday_and_workable(self):
+        with mock.patch.object(verifier, "_open", return_value=(429, "", "")) as o:
+            verifier.fetch(WD)
+            verifier.fetch("https://apply.workable.com/api/v1/widget/accounts/x")
+            verifier.fetch("https://example.org/job/1")
+        self.assertEqual([c.args[3] for c in o.call_args_list], [0, 0, verifier.RETRIES])
+
+
+class Pages(unittest.TestCase):
+    def page(self, status, body, final=None, url="https://jobs.example.org/offres/2026-99999"):
+        with mock.patch.object(verifier, "fetch_page", return_value=(status, body, final or url)):
+            return verifier.check(url)
+
+    def test_error_page_in_200(self):
+        soft_404 = ("<html><head><title>Erreur</title></head><body>La page que vous cherchez à atteindre "
+                 "ne peut pas être trouvée. Il est possible qu'elle ait été supprimée.</body></html>")
+        self.assertEqual(self.page(200, soft_404)["etat"], "retiree")
+        self.assertEqual(self.page(200, "<title>404 - Page</title><p>Oups</p>")["etat"], "retiree")
+
+    def test_a_real_offer_stays_online(self):
+        self.assertEqual(self.page(200, "<title>Stage : analyse d'erreurs de modèles</title><p>Postuler</p>")["etat"], "en_ligne")
+        self.assertEqual(self.page(200, "<title>Error analysis intern</title>")["etat"], "en_ligne")
+
+    def test_redirect_to_the_list(self):
+        res = self.page(200, "<title>Nos offres</title>", final="https://jobs.example.org/offres")
+        self.assertEqual(res["etat"], "retiree")
+        self.assertEqual(self.page(200, "<title>Accueil</title>", final="https://jobs.example.org/")["etat"], "retiree")
+        self.assertEqual(self.page(200, "<title>x</title>", final="https://login.example.com/sso")["etat"], "inconnu")
+        same = self.page(200, "<title>Stage</title>", final="https://jobs.example.org/fr/offres/2026-99999-stage-ia")
+        self.assertEqual(same["etat"], "en_ligne")
+
+    def test_aggregators_are_not_asked(self):
+        for url in ["https://www.hellowork.com/fr-fr/emplois/1.html", "https://fr.indeed.com/viewjob?jk=1",
+                    "https://www.apec.fr/candidat/offre/1", "https://www.jobteaser.com/fr/job-offers/1",
+                    "https://www.welcometothejungle.com/fr/companies/x/jobs/y"]:
+            with mock.patch.object(verifier, "fetch_page") as p, mock.patch.object(verifier, "fetch") as f:
+                res = verifier.check(url)
+            self.assertEqual(res["etat"], "inconnu", url)
+            self.assertIn("à vérifier toi-même", res["detail"])
+            p.assert_not_called()
+            f.assert_not_called()
+
+    def test_european_lever(self):
+        url = "https://jobs.eu.lever.co/acme/0f8e1c2a-1111-2222-3333-444455556666"
+        with mock.patch.object(verifier, "fetch", return_value=(404, "")) as f:
+            self.assertEqual(verifier.check(url)["etat"], "retiree")
+        f.assert_called_once_with("https://api.eu.lever.co/v0/postings/acme/0f8e1c2a-1111-2222-3333-444455556666")
+
+    def test_workable_by_its_api(self):
+        url = "https://apply.workable.com/acme/j/AB12CD/"
+        with mock.patch.object(verifier, "fetch", return_value=(200, '{"jobs": [{"shortcode": "AB12CD"}]}')):
+            self.assertEqual(verifier.check(url)["etat"], "en_ligne")
+        with mock.patch.object(verifier, "fetch", return_value=(200, '{"jobs": []}')):
+            self.assertEqual(verifier.check(url)["etat"], "retiree")
+
+
+class Summary(unittest.TestCase):
+    def test_unknown_offers_are_listed_by_site(self):
+        data = {"verifie_le": "2026-12-18T09:00:00", "offres": {
+            "o-1": {"etat": "inconnu", "detail": "HelloWork refuse les vérifications automatiques : à vérifier toi-même",
+                    "url": "https://www.hellowork.com/a"},
+            "o-2": {"etat": "inconnu", "detail": "HelloWork refuse…", "url": "https://www.hellowork.com/b"},
+            "o-3": {"etat": "retiree", "detail": "HTTP 404", "url": "https://x.example/3"},
+            "o-4": {"etat": "en_ligne", "detail": "API Lever", "url": "https://jobs.lever.co/a/b"}}}
+        text = verifier.summary(data)
+        self.assertIn("1 retirée, 2 non vérifiables", text)
+        self.assertIn("non vérifiable sur hellowork.com : o-1, o-2", text)
 
 
 if __name__ == "__main__":

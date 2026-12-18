@@ -10,7 +10,7 @@ Signale ce qu'il faut vérifier avant de s'en servir :
 Un signalement n'est pas une erreur certaine : c'est un endroit à relire.
 
   python3 app/controle.py                      les documents qui ont quelque chose à relire
-  python3 app/controle.py --depuis 2026-12-10  seulement ceux écrits depuis cette date
+  python3 app/controle.py --depuis 2026-12-10  seulement ceux écrits depuis cette date (AAAA-MM-JJ)
   python3 app/controle.py --json
 """
 
@@ -19,7 +19,7 @@ from __future__ import annotations
 import json
 import re
 import sys
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -94,9 +94,21 @@ def documents(since: str | None = None) -> list[tuple[str, str, Path]]:
     return out
 
 
+def parse_since(argv: list[str]) -> str | None:
+    """The date after --depuis, checked: « 18/12/2026 » would compare as text and reread everything."""
+    if "--depuis" not in argv:
+        return None
+    i = argv.index("--depuis") + 1
+    value = argv[i] if i < len(argv) else ""
+    try:
+        return date.fromisoformat(value).isoformat()
+    except ValueError:
+        raise SystemExit(f"--depuis : date attendue au format AAAA-MM-JJ (reçu « {value} »)") from None
+
+
 def main(argv: list[str]) -> int:
     import server
-    since = argv[argv.index("--depuis") + 1] if "--depuis" in argv and argv.index("--depuis") + 1 < len(argv) else None
+    since = parse_since(argv)
     report = []
     for kind, item_id, path in documents(since):
         res = server.check_document(path.read_text(encoding="utf-8"), kind, item_id)

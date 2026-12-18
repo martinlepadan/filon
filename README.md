@@ -99,7 +99,7 @@ La veille trouve les offres, écrit les fiches et prépare les brouillons et les
 
 La veille n'écrit jamais `offres.csv` elle-même : elle passe par `python3 app/ajouter_offres.py <offres.json>`, qui écarte les offres déjà présentes et attend que l'app ait fini d'écrire (les deux partagent un verrou). Pour une page carrière qui ne s'affiche qu'en JavaScript, `python3 app/entreprises.py --detecter <adresse>` retrouve le site d'offres qu'elle utilise.
 
-Les autorisations de la veille sont dans `.claude/settings.json` : ses propres scripts, la recherche web, et l'écriture dans `donnees/` seulement. Un garde-fou (`.claude/hooks/garde-fichiers.py`) refuse toute commande qui touche aux pièces, aux sauvegardes, ou aux dossiers que tu listes dans `.claude/dossiers-proteges.txt`.
+Les autorisations de la veille sont dans `.claude/settings.json` : ses propres scripts, la recherche web, et l'écriture dans `donnees/` seulement. Un garde-fou (`.claude/hooks/garde-fichiers.py`) refuse toute commande qui touche aux pièces, aux sauvegardes, ou aux dossiers que tu listes dans `.claude/dossiers-proteges.txt`. Les commandes shell tournent aussi dans le bac à sable de Claude Code, sans réseau ni accès aux pièces : voir [`veille/LISEZMOI.md`](veille/LISEZMOI.md) pour ce qu'il demande sur Ubuntu.
 
 Sans veille, Filon reste utile comme tableau de suivi : le bouton « Ajouter une offre » sert à les saisir à la main.
 

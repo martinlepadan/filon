@@ -45,6 +45,10 @@ Une tâche planifiée qui attend une autorisation ne peut pas avancer seule. Le 
 
 Le même fichier branche un garde-fou, `.claude/hooks/garde-fichiers.py`, appelé avant chaque lecture, recherche, écriture ou commande. Il refuse tout ce qui touche `donnees/pieces/` et `donnees/sauvegardes/`, et les dossiers listés dans `.claude/dossiers-proteges.txt` (un par ligne, `~` accepté ; fichier personnel, jamais commité), sauf le dossier Filon lui-même. Si Filon est rangé dans un dossier qui contient aussi des papiers personnels, écris ce dossier dans ce fichier. Les règles de permission ne voient que l'outil de lecture de Claude ; le garde-fou lit aussi les chemins écrits dans les commandes (`cat`, `grep -r`, `find`…). C'est une protection contre les erreurs et contre une page web qui donnerait des ordres, pas un bac à sable : une commande faite pour cacher son chemin peut passer.
 
+Le même fichier active le bac à sable de Claude Code : les commandes shell tournent dans un espace isolé, sans réseau (sauf GitHub, pour pousser) et sans accès à `donnees/pieces/` ni `donnees/sauvegardes/`. Seuls les scripts de la veille listés plus haut en sortent, parce qu'ils lisent les sites d'offres. Une commande qui ne peut pas tourner isolée échoue au lieu de passer sans protection. Pour interdire aussi un dossier personnel, ajoute-le dans ton `.claude/settings.local.json`, sous `sandbox.filesystem.denyRead`, et le dossier Filon sous `sandbox.filesystem.allowRead`.
+
+Le bac à sable a besoin de `bubblewrap` et `socat` (`sudo apt install bubblewrap socat`). Sur Ubuntu 24.04 et suivants, AppArmor interdit par défaut à `bwrap` de créer son espace isolé : il faut lui donner un profil, comme Ubuntu le fait pour Chrome ou Flatpak (`/etc/apparmor.d/bwrap` avec `userns,`, puis `sudo apparmor_parser -r /etc/apparmor.d/bwrap`). Sans cela, toute commande shell de Claude échoue dans ce projet.
+
 ## La planifier
 
 La planification passe par l'application de bureau Claude Code. En ligne de commande, lance la veille à la main, ou par `cron` avec `claude -p "Lance la veille complète en suivant veille/veille-complete.md"` depuis le dossier Filon.

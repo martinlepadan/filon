@@ -19,6 +19,28 @@
       "Edit(./donnees/sauvegardes/**)"
     ]
   },
+  "sandbox": {
+    "enabled": true,
+    "failIfUnavailable": true,
+    "autoAllowBashIfSandboxed": false,
+    "allowUnsandboxedCommands": false,
+    "excludedCommands": [
+      "python3 app/journal.py:*",
+      "python3 app/entreprises.py:*",
+      "python3 app/ajouter_offres.py:*",
+      "python3 app/affinite.py:*",
+      "python3 app/verifier.py:*",
+      "python3 app/controle.py:*",
+      "python3 app/alerte.py:*",
+      "git push:*"
+    ],
+    "network": {
+      "allowedDomains": ["github.com", "api.github.com"]
+    },
+    "filesystem": {
+      "denyRead": ["./donnees/pieces", "./donnees/sauvegardes"]
+    }
+  },
   "hooks": {
     "PreToolUse": [
       {

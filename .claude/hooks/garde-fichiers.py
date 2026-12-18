@@ -106,8 +106,8 @@ def check_command(cmd: str, cwd: str, project: str, always: list[str], listed: l
         segments.append((current, ""))
     # A cd is only believed (the old folder dropped) in the plainest case: the command was read with its quotes,
     # has no subshell, $( ), backquotes, braces, heredoc or shell keyword (if, for, while…); every part before
-    # it is joined by « ; » (so the cd surely runs); it names one existing folder; and the next part cannot run
-    # if it failed. Any other cd adds its folder to those checked: a path must be allowed from every folder
+    # it is joined by « ; » (so the cd surely runs); it names one existing folder, by an absolute or ./ path
+    # (CDPATH cannot send it elsewhere); and it is followed by « && » (the rest runs only if it worked). Any other cd adds its folder to those checked: a path must be allowed from every folder
     # the shell may be in.
     plain = (tokens is not None and "`" not in text and "$(" not in text and "<<" not in text
              and not any(t in ("(", ")", "{", "}") or t in SHELL_WORDS for t in tokens))
@@ -118,10 +118,17 @@ def check_command(cmd: str, cwd: str, project: str, always: list[str], listed: l
             if (r := check_words(words, text, here, project, always, listed)):
                 return r
         if len(words) >= 2 and words[0] in ("cd", "pushd"):
-            args = [w for w in words[1:] if not w.startswith("-")]
-            target = os.path.expanduser(args[-1] if args else words[-1])
+            rest = words[1:]
+            while rest[:-1] and rest[0] in ("-L", "-P", "-e", "-@"):
+                rest = rest[1:]
+            if rest[:-1] == ["--"]:
+                rest = rest[1:]
+            # one operand and nothing else; a path that CDPATH cannot redirect; the next part runs only if cd worked
+            one = len(rest) == 1 and not rest[0].startswith("-")
+            target = os.path.expanduser(rest[-1])
             new = [os.path.realpath(target if os.path.isabs(target) else os.path.join(c, target)) for c in cwds]
-            sure = (plain and runs_surely and len(args) == 1 and after in ("&&", ";", "")
+            sure = (plain and runs_surely and one and after in ("&&", "")
+                    and (os.path.isabs(target) or target.startswith(("./", "../")))
                     and all(os.path.isdir(n) and os.access(n, os.X_OK) for n in new))
             cwds = list(dict.fromkeys(new if sure else cwds + new))
         runs_surely = runs_surely and after in (";", "")

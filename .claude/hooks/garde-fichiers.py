@@ -85,31 +85,36 @@ def check_command(cmd: str, cwd: str, project: str, always: list[str], listed: l
     try:
         lex = shlex.shlex(text.replace("\n", ";"), posix=True, punctuation_chars=True)
         lex.whitespace_split = True
+        lex.commenters = ""                                # « a#; cat … » : no comment may hide the rest
         tokens = list(lex)
-    except ValueError:                                     # unbalanced quotes: no cd is believed
+    except ValueError:                                     # unbalanced quotes (an apostrophe in a heredoc…)
         tokens = None
-    if tokens is None:
-        return check_words(text.split(), text, cwd, project, always, listed)
-    # a cd in a subshell, a $( ), backquotes or a function does not move the shell: then no cd is believed
-    trust_cd = not any(t in ("(", ")", "{", "}") for t in tokens) and "`" not in text and "$(" not in text
-    segments, current = [], []
-    for t in tokens:
-        if t and set(t) <= set(";&|"):
-            segments.append((current, t))
-            current = []
-        else:
-            current.append(t)
-    segments.append((current, ""))
+    segments: list[tuple[list[str], str]] = []
+    if tokens is None:                                     # cut without quotes: more pieces, never fewer checks
+        parts = re.split(r"(&&|\|\||[;\n|&()])", text)
+        segments = [(parts[k].split(), parts[k + 1] if k + 1 < len(parts) else "") for k in range(0, len(parts), 2)]
+    else:
+        current: list[str] = []
+        for t in tokens:
+            if t and set(t) <= set(";&|()"):
+                segments.append((current, t))
+                current = []
+            else:
+                current.append(t)
+        segments.append((current, ""))
+    # A cd is only believed (the old folder dropped) when the command was read with its quotes, has no subshell,
+    # $( ), backquotes or braces, the folder exists, and the next part cannot run if cd failed. Any other cd
+    # adds its folder to those checked: a path must be allowed from every folder the shell may be in.
+    plain = tokens is not None and not any(t in ("(", ")", "{", "}") for t in tokens) and "`" not in text and "$(" not in text
     cwds = [cwd]
     for words, after in segments:
         for here in cwds:
             if (r := check_words(words, text, here, project, always, listed)):
                 return r
-        if trust_cd and len(words) >= 2 and words[0] in ("cd", "pushd") and after not in ("|", "||", "&", "|&"):
+        if len(words) >= 2 and words[0] in ("cd", "pushd"):
             target = os.path.expanduser(words[-1])
             new = [os.path.realpath(target if os.path.isabs(target) else os.path.join(c, target)) for c in cwds]
-            # sure only when the folder exists and can be entered, and nothing runs whether cd worked or not
-            sure = all(os.path.isdir(n) and os.access(n, os.X_OK) for n in new) and after in ("&&", ";", "")
+            sure = plain and after in ("&&", ";", "") and all(os.path.isdir(n) and os.access(n, os.X_OK) for n in new)
             cwds = list(dict.fromkeys(new if sure else cwds + new))
     return None
 

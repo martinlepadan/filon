@@ -44,7 +44,8 @@ class Garde(unittest.TestCase):
                     f"grep -r passeport {self.root.parent}", "cd app && cat ../../carte.pdf",
                     "cd /pas/de/dossier; cat ../carte.pdf", "cd /tmp || cat ../carte.pdf", "cd /tmp | cat ../carte.pdf",
                     'echo "x; cd /tmp ;" ; cat ../carte.pdf', "(cd /tmp); cat ../carte.pdf", "cd /tmp & cat ../carte.pdf",
-                    'echo "a\nb"; cat ../carte.pdf',
+                    'echo "a\nb"; cat ../carte.pdf', "echo a#; cat ../carte.pdf", "(cd donnees && cat pieces/cv.pdf)",
+                    "echo l'app; cd /tmp; cat ../carte.pdf", "cd donnees | cat pieces/cv.pdf",
                     "cat donnees/pieces/cv.pdf", "ls donnees/sauvegardes"]:
             self.assertTrue(self.refused("Bash", command=cmd), cmd)
         self.assertTrue(self.refused("Read", file_path=str(self.root / "stage" / "sous" / "photo.png")))

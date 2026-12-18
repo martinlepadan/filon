@@ -2,7 +2,7 @@
 
 /* ==========================================================================
    Filon : faire entrer des offres sans attendre la veille.
-   - Le favori « ＋ Filon » : sur une page d'annonce, il ouvre Filon avec le formulaire d'ajout
+   - Le favori « + Filon » : sur une page d'annonce, il ouvre Filon avec le formulaire d'ajout
      déjà rempli (données structurées JobPosting de la page) et le texte de l'annonce.
      Les données passent dans l'adresse (#capture=…), jamais par le réseau : rien n'est ajouté
      sans que tu cliques sur « Ajouter ».
@@ -174,6 +174,14 @@ function watch() { return state.data.entreprises || { suivies: [], trouvees: {},
 const watchNew = () => Object.entries(watch().trouvees || {}).filter(([, f]) => f.etat === "nouvelle")
   .map(([url, f]) => ({ url, ...f })).sort((a, b) => String(b.publiee || "").localeCompare(String(a.publiee || "")));
 
+/** Contract types as the career sites write them (in English), said in French. */
+const CONTRACT_FR = {
+  intern: "stage", internship: "stage", "full-time": "CDI", fulltime: "CDI", "full time": "CDI", permanent: "CDI",
+  "part-time": "temps partiel", "part time": "temps partiel", parttime: "temps partiel", temporary: "CDD", contract: "CDD",
+  contractor: "freelance", freelance: "freelance", apprenticeship: "alternance", apprentice: "alternance", "working student": "alternance",
+};
+const contractFr = (c) => CONTRACT_FR[String(c || "").trim().toLowerCase()] || c;
+
 function renderWatchStatus() {
   const w = watch(), n = w.suivies.length, fresh = watchNew().length;
   $("#watch-status").innerHTML = `
@@ -192,7 +200,7 @@ function renderWatch() {
   const when = w.verifie_le ? `Dernière lecture le ${dayLabel(w.verifie_le.slice(0, 10))} à ${w.verifie_le.slice(11, 16)}.` : "Jamais lues pour l’instant.";
   const offerRow = (f, actions) => `<li class="watch-offer">
       <div class="grow"><span class="linked-name">${esc(f.titre)}</span><br>
-      <span class="linked-sub">${esc(f.entreprise)}${f.lieu ? `, ${esc(f.lieu)}` : ""}${f.contrat ? `, ${esc(f.contrat)}` : ""}${f.publiee ? `, publiée le ${esc(shortDate(f.publiee))}` : ""}</span></div>
+      <span class="linked-sub">${esc(f.entreprise)}${f.lieu ? `, ${esc(f.lieu)}` : ""}${f.contrat ? `, ${esc(contractFr(f.contrat))}` : ""}${f.publiee ? `, publiée le ${esc(shortDate(f.publiee))}` : ""}</span></div>
       <div class="row">${extLinkHTML({ url: f.url, kind: "offre" }, "Voir", "btn small")}${actions}</div></li>`;
   const companies = w.suivies.map((c) => {
     const r = w.resultats?.[c.cle];
@@ -202,17 +210,17 @@ function renderWatch() {
       ${c.source === "app" ? `<button class="btn ghost small remove" type="button" data-watch-remove="${esc(c.cle)}" aria-label="Ne plus suivre ${esc(c.nom)}" title="Ne plus suivre">${icons.close}</button>` : ""}</li>`;
   }).join("");
   $("#digest-body").innerHTML = `
-    <h1>Entreprises suivies</h1>
+    <h2 class="watch-title">Entreprises suivies</h2>
     <p>Filon lit directement la liste des offres que ces entreprises publient (Ashby, Greenhouse, Lever, Workable, SmartRecruiters), sans passer par l’IA ni dépenser ton accès à Claude.
       Il garde celles qui ressemblent à ce que tu cherches : le type de poste et tes lieux. La veille s’en sert aussi à chaque passage.</p>
     <div class="row watch-actions"><button class="btn primary small" type="button" id="watch-run" ${w.suivies.length ? "" : "disabled"}>Lire les offres maintenant</button>
       <span class="hint">${esc(when)}</span></div>
-    <h2>Offres à regarder</h2>
+    <h3 class="watch-h">Offres à regarder</h3>
     ${fresh.length ? `<ul class="list watch-list">${fresh.map((f) => offerRow(f, `
-      <button class="btn small" type="button" data-watch-add="${esc(f.url)}">Ajouter au suivi</button>
+      <button class="btn small" type="button" data-watch-add="${esc(f.url)}">Ajouter aux candidatures</button>
       <button class="btn ghost small" type="button" data-watch-ignore="${esc(f.url)}">Ignorer</button>`)).join("")}</ul>`
       : `<p class="empty">Rien de nouveau${w.verifie_le ? " depuis la dernière lecture" : ""}.</p>`}
-    <h2>Entreprises</h2>
+    <h3 class="watch-h">Entreprises</h3>
     ${companies ? `<ul class="list">${companies}</ul>` : `<p class="empty">Ajoute une entreprise ci-dessous. Celles de <code>sources.md</code> dont l’adresse vient de l’un de ces sites sont suivies d’office.</p>`}
     <form class="watch-form" id="watch-form">
       <label class="field"><span class="field-label">Page carrière</span><input id="watch-url" type="url" required placeholder="https://jobs.ashbyhq.com/entreprise"></label>

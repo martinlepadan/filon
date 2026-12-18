@@ -146,35 +146,57 @@ function serverMessage(data) {
   return typeof m === "string" ? m : typeof m?.message === "string" ? m.message : "";
 }
 /** JSON by default, text with { text: true }. « serveur injoignable » only when nothing answered;
-    a 409 (the files changed under Filon) reloads the state and says so. */
+    otherwise the server's own message (« erreur interne : … » for a 500). While the veille writes
+    (503, occupe), the call is tried again a few times. A 409 says the files changed under Filon:
+    a card saved elsewhere comes back as the server has it, anything else reloads the state.
+    Any answer may carry dataErrors, the problems found in the data files: the banner follows. */
+const BUSY_TRIES = 3, BUSY_WAIT = 1500;
 async function api(path, body, { text = false } = {}) {
   const opts = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
-  let res;
-  try { res = await fetch(path, opts); } catch { throw new Error("serveur injoignable"); }
-  if (text && res.ok) return res.text();
-  const raw = await res.text().catch(() => "");
-  let data = {};
-  try { data = raw ? JSON.parse(raw) : {}; } catch { /* not JSON: an error page */ }
-  if (!res.ok) {
+  for (let attempt = 1; ; attempt++) {
+    let res;
+    try { res = await fetch(path, opts); } catch { throw new Error("serveur injoignable"); }
+    if (text && res.ok) return res.text();
+    const raw = await res.text().catch(() => "");
+    let data = {};
+    try { data = raw ? JSON.parse(raw) : {}; } catch { /* not JSON: an error page */ }
+    if (Array.isArray(data?.dataErrors) && state.data && path !== "/api/state") {
+      state.data.dataErrors = data.dataErrors;
+      renderDataErrors();
+    }
+    if (res.ok) return data;
+    if (res.status === 503 && data.occupe && attempt < BUSY_TRIES) {
+      await new Promise((ok) => setTimeout(ok, BUSY_WAIT));
+      continue;
+    }
     const msg = serverMessage(data) || `erreur ${res.status}`;
-    if (res.status === 409) conflictReload(msg);
+    if (res.status === 409) onConflict(data, msg);
     const err = new Error(msg);
-    err.status = res.status;
+    Object.assign(err, { status: res.status, internal: !!data.interne, busy: !!data.occupe });
     throw err;
   }
-  return data;
 }
 const apiText = (path) => api(path, undefined, { text: true });
 
+/** After the caller has said « Échec… » (a moment later, so this toast is the one that stays). */
 let conflictTimer = null;
-function conflictReload(msg) {
+function onConflict(data, msg) {
   if (conflictTimer) return;
+  const said = msg.replace(/[.\s]+$/, "");
   conflictTimer = setTimeout(async () => {
     try {
-      await reloadState();
-      toast(`${msg.replace(/[.\s]+$/, "")}. Filon a rechargé tes données : vérifie ta dernière modification.`);
+      if (data.conflit && data.entry && state.data) {
+        // the card was changed elsewhere: shown as saved there; what is being typed stays on screen
+        state.data.suivi.items[data.conflit] = data.entry;
+        renderBoard();
+        if (state.openId === data.conflit) renderPanel();
+        toast(`${said}. La fiche est revenue telle qu’enregistrée : refais ta dernière modification si besoin.`);
+      } else {
+        await reloadState();
+        toast(`${said}. Filon a rechargé tes données : vérifie ta dernière modification.`);
+      }
     } catch (err) {
-      toast(`${msg.replace(/[.\s]+$/, "")}. Recharge la page (${err.message}).`);
+      toast(`${said}. Recharge la page (${err.message}).`);
     } finally { conflictTimer = null; }
   }, 60);
 }
@@ -364,6 +386,11 @@ function keptHTML(item) {
   const when = state.data.gouts?.swipes?.[item.id]?.date;
   return `${SEP}<span class="dup-pill" title="Gardée au tri${when ? ` le ${esc(dayLabel(when))}` : ""}">gardée</span>`;
 }
+/** A step the data file holds but Filon does not know (the card waits in a column meanwhile). */
+function unknownStepHTML(item) {
+  if (!item.statutInconnu) return "";
+  return `${SEP}<span class="gone-pill"${item.line ? ` title="Ligne ${esc(item.line)} du fichier"` : ""}>statut du fichier non reconnu : « ${esc(item.statutInconnu)} »</span>`;
+}
 /** The word « nouvelle » for what arrived since the last visit: a printed mention, read with the card. */
 const NEW_WORD = '<span class="new-word" title="Arrivée depuis ta dernière visite">nouvelle</span>';
 
@@ -376,7 +403,7 @@ function cardHTML(item) {
   const facts = [esc(placeShort(item))];
   if (item.kind === "offre") facts.push(item.payMin == null ? "paie inconnue" : esc(item.pay));
   if (kindHTML(item)) facts.push(kindHTML(item));
-  const flags = `${onlineHTML(item)}${item.doublons?.length ? `${SEP}<span class="dup-pill" title="Même offre vue ailleurs ? ${esc(item.doublons.join(", "))}">doublon ?</span>` : ""}${repostPillHTML(item)}${keptHTML(item)}`;
+  const flags = `${onlineHTML(item)}${item.doublons?.length ? `${SEP}<span class="dup-pill" title="Même offre vue ailleurs ? ${esc(item.doublons.join(", "))}">doublon ?</span>` : ""}${repostPillHTML(item)}${keptHTML(item)}${unknownStepHTML(item)}`;
   const u = n ? urgency(n.date) : "";
   const nextHTML = n
     ? `<div class="next wrap ${u ? "is-" + u : ""}"><span class="label">${esc(n.label)}</span><span class="when">${relative(n.date)}</span></div>`
@@ -717,11 +744,25 @@ function setupDnD() {
   board.addEventListener("dragstart", (e) => { if (e.target.closest?.(".card")) e.preventDefault(); });
 }
 
-/* ---------- saving ---------- */
-async function saveItem(id, patch) {
-  const res = await api(`/api/item/${id}`, patch);
-  state.data.suivi.items[id] = res.entry;
-  return res.entry;
+/* ---------- saving ----------
+   The saves of one card leave one after the other, each with the version of the card it changes
+   (maj): the server refuses one made on a card changed elsewhere in the meantime (409). */
+const saveQueue = new Map();
+function saveItem(id, patch) {
+  const run = (saveQueue.get(id) || Promise.resolve()).catch(() => {}).then(async () => {
+    const res = await api(`/api/item/${id}`, { ...patch, maj: entry(id).maj ?? null });
+    state.data.suivi.items[id] = res.entry;
+    return res.entry;
+  });
+  saveQueue.set(id, run);
+  run.catch(() => {}).finally(() => { if (saveQueue.get(id) === run) saveQueue.delete(id); });
+  return run;
+}
+/** Which history entry an undo takes back: by its content when the server knows it (it versions
+    the cards), by its rank otherwise. */
+function historyRef(e, index) {
+  const h = e?.history?.[index];
+  return h && e.maj !== undefined ? { date: h.date, text: h.text } : index;
 }
 /** Save, and say so when it fails instead of failing silently. stateEl: an element, or a function
     giving the one on screen when the answer comes (the panel may have been drawn again meanwhile). */
@@ -816,9 +857,9 @@ async function moveTo(id, status, { reason: knownReason } = {}) {
     const e = await saveItem(id, patch);
     item.status = status;
     rerender(id, { focus: "#status-select" });
-    const historyIndex = (e.history || []).length - 1;
+    const added = historyRef(e, (e.history || []).length - 1);
     toast(`${orgShort(item)} passe en « ${COLUMN_BY_ID[status].title} »${note}`, async () => {
-      await saveItem(id, { status: before.status, closeReason: before.closeReason, nextAction: before.nextAction, historyRemove: historyIndex,
+      await saveItem(id, { status: before.status, closeReason: before.closeReason, nextAction: before.nextAction, historyRemove: added,
         ...(auto && { demandes: { [auto.kind]: null } }) });
       item.status = before.status;
       rerender(id, { focus: "#status-select" });
@@ -892,6 +933,7 @@ const PANEL_ORDER = ["hook", "fiche", "prep", "draft", "questions", "journal", "
 
 /** « 23 décembre 2026 (dans 5 j) », in late red once passed. */
 function deadlineHTML(item, text) {
+  if (item.deadlineIllisible) return `${esc(text)} <span class="is-late">(date illisible : Filon ne peut pas la suivre)</span>`;
   if (!item.deadline) return esc(text);
   const n = daysBetween(todayISO(), item.deadline);
   if (n > 14) return esc(text);       // far enough: the date says it all
@@ -917,6 +959,7 @@ function panelFacts(item) {
     if (item.contactDate) fact("Contacté le", esc(dayLabel(item.contactDate)));
   }
   fact("Remarques", esc(humanDates(item.remarks)), item.kind === "offre" ? more : facts);
+  if (item.statutInconnu) facts.unshift(`<dt>Étape du fichier</dt><dd><span class="is-late">« ${esc(item.statutInconnu)} », non reconnue</span>${item.line ? ` (ligne ${esc(item.line)})` : ""} : choisis l’étape ci-dessous.</dd>`);
   return { facts, more };
 }
 
@@ -1286,10 +1329,10 @@ async function nextDone(id) {
   const next = follow ? { date: addDays(today, NEXT_STEP_DAYS), label: follow } : null;
   const e = await trySave(id, { nextAction: next, historyAdd: { date: today, text: `Fait : ${prev.label}` } });
   if (!e) return;
-  const idx = e.history.length - 1;
+  const added = historyRef(e, e.history.length - 1);
   rerender(id, { focus: "#next-date" });
   toast(next ? `C’est noté. Prochain point : « ${next.label} », ${relative(next.date)}` : "C’est noté. Plus rien de prévu sur cette fiche : donne-lui une date si besoin",
-    async () => { await saveItem(id, { nextAction: prev, historyRemove: idx }); rerender(id, { focus: "#next-done" }); });
+    async () => { await saveItem(id, { nextAction: prev, historyRemove: added }); rerender(id, { focus: "#next-done" }); });
 }
 
 function bindPanel(item) {
@@ -1348,7 +1391,7 @@ function setupPanelClicks() {
     if (t.dataset.historyRemove !== undefined) {
       const idx = Number(t.dataset.historyRemove);
       const removed = e.history[idx];
-      if (!(await trySave(id, { historyRemove: idx }))) return;
+      if (!(await trySave(id, { historyRemove: historyRef(e, idx) }))) return;
       renderPanel({ focus: "#history-text" });
       toast("Entrée supprimée", async () => {
         await saveItem(id, { historyAdd: removed });   // shown sorted by date, so the end of the list is fine
@@ -1944,25 +1987,26 @@ function redrawView() {
 }
 
 /** What the server could not read in the data files (unreadable file, faulty CSV line, duplicate
-    id, unknown step): said in a banner on top of every view, the rest of Filon working as usual.
-    Each problem may be a sentence or an object ({fichier, ligne, message}). */
-function dataErrorLines(raw) {
-  if (!raw) return [];
-  const list = Array.isArray(raw) ? raw : typeof raw === "object" ? Object.entries(raw).map(([fichier, message]) => ({ fichier, message })) : [raw];
+    id, unknown step), said in a banner on top of every view while the rest of Filon works as usual.
+    Each problem is {fichier, code, grave, message, ligne?, id?}, the message ready to show; the
+    serious ones stay in sight, the others wait under « Détails ». A bare sentence is accepted too. */
+function dataErrorList(raw) {
+  const list = Array.isArray(raw) ? raw : raw ? [raw] : [];
   return list.map((e) => {
-    if (e == null || e === "") return "";
-    if (typeof e !== "object") return String(e);
-    const line = e.ligne ?? e.line;
-    const where = [e.fichier || e.file, line != null ? `ligne ${line}` : ""].filter(Boolean).join(", ");
-    let what = e.message ?? e.erreur ?? e.error ?? e.detail ?? e.texte ?? "";
-    if (typeof what !== "string") what = Array.isArray(what) ? what.join(" ; ") : JSON.stringify(what);
-    return where && what ? `${where} : ${what}` : where || what || JSON.stringify(e);
+    if (e == null || e === "") return null;
+    if (typeof e !== "object") return { grave: true, text: String(e) };
+    let text = typeof e.message === "string" ? e.message : serverMessage(e);
+    if (!text) {
+      const line = e.ligne ?? e.line;
+      text = [e.fichier || e.file, line != null ? `ligne ${line}` : "", e.code].filter(Boolean).join(", ") || JSON.stringify(e);
+    }
+    return { grave: e.grave !== false, text };
   }).filter(Boolean);
 }
 function renderDataErrors() {
-  const lines = dataErrorLines(state.data?.dataErrors);
+  const list = dataErrorList(state.data?.dataErrors);
   let el = $("#data-errors");
-  if (!lines.length) { el?.remove(); return; }
+  if (!list.length) { el?.remove(); return; }
   if (!el) {
     el = document.createElement("div");
     el.id = "data-errors";
@@ -1970,10 +2014,12 @@ function renderDataErrors() {
     el.setAttribute("role", "note");
     $("#main").prepend(el);
   }
-  const li = (l) => `<li>${esc(l)}</li>`;
-  el.innerHTML = `<p><strong>Filon n’a pas pu tout lire dans tes fichiers.</strong> Le reste marche normalement ; corrige ${lines.length > 1 ? "ces points" : "ce point"} dans le dossier de données, puis recharge la page.</p>
-    <ul>${lines.slice(0, 3).map(li).join("")}</ul>
-    ${lines.length > 3 ? `<details><summary>${plural(lines.length - 3, "autre problème", "autres problèmes")}</summary><ul>${lines.slice(3).map(li).join("")}</ul></details>` : ""}`;
+  const wasOpen = !!el.querySelector("details")?.open;
+  const serious = list.filter((x) => x.grave), minor = list.filter((x) => !x.grave);
+  const li = (x) => `<li>${esc(x.text)}</li>`;
+  el.innerHTML = `<p><strong>${serious.length ? "Filon n’a pas pu tout lire dans tes fichiers." : "Quelques lignes de tes fichiers sont à revoir."}</strong> Le reste marche normalement ; corrige ${list.length > 1 ? "ces points" : "ce point"} dans le dossier de données, puis recharge la page.</p>
+    ${serious.length ? `<ul>${serious.map(li).join("")}</ul>` : ""}
+    ${minor.length ? `<details ${wasOpen ? "open" : ""}><summary>Détails (${minor.length})</summary><ul>${minor.map(li).join("")}</ul></details>` : ""}`;
 }
 
 function renderBrand() {
@@ -2085,7 +2131,9 @@ async function boot() {
   try {
     await refresh();
   } catch (err) {
-    $("#main").innerHTML = `<div class="prose"><h1>Filon ne répond pas</h1><p>Relance l’app depuis le menu des applications (« Filon »). Détail : ${esc(err.message)}.</p></div>`;
+    $("#main").innerHTML = err.status
+      ? `<div class="prose"><h1>Filon a rencontré une erreur</h1><p>${esc(err.message)}.</p><p>Recharge la page ; si ça recommence, relance l’app depuis le menu des applications (« Filon »).</p></div>`
+      : `<div class="prose"><h1>Filon ne répond pas</h1><p>Relance l’app depuis le menu des applications (« Filon »). Détail : ${esc(err.message)}.</p></div>`;
     return;
   }
   state.prevVisit = state.data.suivi.last_visit;

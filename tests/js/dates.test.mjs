@@ -28,7 +28,7 @@ test("daysBetween : compte des jours entiers, même autour du changement d'heure
   assert.equal(daysBetween("2026-10-24", "2026-10-26"), 2);
 });
 
-test("addDays au-delà de UTC+12 (Nouvelle-Zélande en été)", { todo: "addDays passe par toISOString (UTC) : à midi en UTC+13, la veille" }, () => {
+test("addDays au-delà de UTC+12 (Nouvelle-Zélande en été)", () => {
   const before = process.env.TZ;
   process.env.TZ = "Pacific/Auckland";
   try {

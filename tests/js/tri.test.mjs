@@ -60,7 +60,7 @@ test("compare : rémunération, ajout récent, structure, lieu et étape", () =>
   assert.deepEqual(order("inconnu"), order("auto"));            // a stale sort from localStorage falls back
 });
 
-test("compare, tri « Structure » : un nom accentué à sa place alphabétique", { todo: "les clés sont comparées avec < : « Éole » passe après « Zeta » (Intl.Collator attendu)" }, () => {
+test("compare, tri « Structure » : un nom accentué à sa place alphabétique", () => {
   const compare = fn("compare");
   t.state.sort = "org";
   const a = offer("o-1", { org: "Zeta" }), b = offer("o-2", { org: "Éole" });

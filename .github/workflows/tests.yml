@@ -81,6 +81,11 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y python3-gi gir1.2-adw-1 gir1.2-webkit-6.0 xvfb
       - name: Auto-test de la fenêtre sur la démo
+        env:
+          # the runner refuses the user namespaces of WebKit's sandbox (bwrap): off for this test only,
+          # which loads nothing but the demo served on localhost
+          WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS: "1"
+          GTK_A11Y: none
         run: |
           export FILON_DATA="$(mktemp -d)" VEILLE_PORT=8799
           /usr/bin/python3 app/demo.py

@@ -36,7 +36,7 @@ KEEP_TIMED = 5                       # copies made by hand or before a restore (
 KEEP_FILES = 10                      # one-off copies of one file (profil-AAAA-MM-JJ-HHMMSS.md), per file
 RETRY_SECONDS = 600                  # after a failed copy, try again 10 minutes later
 _done: str | None = None             # the day a copy was made (or found) for, in this process
-_failed_at = 0.0
+_failed_at: float | None = None       # time.monotonic() of the last failed copy (counted from boot: never 0 as « never »)
 ERREUR: dict | None = None           # the last failure, shown by the app until a copy succeeds
 _TIMED_FILE = re.compile(r"^(?P<stem>.+)-\d{4}-\d{2}-\d{2}-\d{6}(?P<ext>\.[^.]*)?$")
 
@@ -128,7 +128,7 @@ def daily() -> Path | None:
     later, and stays in ERREUR (shown by the app) until one succeeds."""
     global _done, _failed_at, ERREUR
     today = date.today().isoformat()
-    if _done == today or not DATA.exists() or time.monotonic() - _failed_at < RETRY_SECONDS:
+    if _done == today or not DATA.exists() or (_failed_at is not None and time.monotonic() - _failed_at < RETRY_SECONDS):
         return None
     dest = SAUVEGARDES / today
     if dest.exists():
@@ -145,7 +145,7 @@ def daily() -> Path | None:
                              "Filon réessaiera dans 10 minutes ; vérifie la place libre sur le disque."}
         print(f"Sauvegarde impossible : {e}", file=sys.stderr)
         return None
-    _done, _failed_at, ERREUR = today, 0.0, None
+    _done, _failed_at, ERREUR = today, None, None
     return dest
 
 

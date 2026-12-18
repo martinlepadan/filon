@@ -41,7 +41,7 @@ class WithServer(unittest.TestCase):
 
     def setUp(self):
         aide.reset()
-        sauvegarde._failed_at, sauvegarde.ERREUR = 0.0, None
+        sauvegarde._failed_at, sauvegarde.ERREUR = None, None
 
     def tearDown(self):
         affinite.ILLISIBLES.clear()
@@ -308,7 +308,7 @@ class TwoWindows(WithServer):
 class Backups(unittest.TestCase):
     def setUp(self):
         aide.reset()
-        sauvegarde._failed_at, sauvegarde.ERREUR = 0.0, None
+        sauvegarde._failed_at, sauvegarde.ERREUR = None, None
 
     def test_restore_keeps_the_cv_and_new_files(self):                         # D5
         (DATA / "cv").mkdir()
@@ -334,7 +334,7 @@ class Backups(unittest.TestCase):
         self.assertEqual(sauvegarde.ERREUR["code"], "sauvegarde")
         self.assertIn(sauvegarde.ERREUR, server.data_errors())
         self.assertIsNone(sauvegarde.daily())                     # not before 10 minutes
-        sauvegarde._failed_at = 0.0
+        sauvegarde._failed_at = None                              # 10 minutes later
         self.assertIsNotNone(sauvegarde.daily())                  # then again, and it works
         self.assertIsNone(sauvegarde.ERREUR)
 

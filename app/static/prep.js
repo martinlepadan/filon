@@ -38,6 +38,16 @@ const requested = (kind, id) => entry(id).demandes?.[kind] || null;
 const skills = () => state.data.suivi.skills || {};
 const SKILL_LABEL = { ok: "acquis", travail: "à travailler" };
 
+/** Copy a draft; where the clipboard is refused, select it for Ctrl+C. */
+async function copyDraft(ta) {
+  if (!ta) return;
+  try { await navigator.clipboard.writeText(ta.value); toast("Message copié"); } catch { ta.select(); toast("Texte sélectionné : Ctrl+C pour copier"); }
+}
+const copyBlockHTML = (id, text, rows) => `
+  <textarea class="draft" id="${id}" rows="${rows}">${esc(text)}</textarea>
+  <div class="row add-row"><button class="btn small" type="button" data-copy="${id}">${icons.copy} Copier</button>
+  <span class="hint">Rien n’est envoyé : copie-le dans ton mail ou sur le site de l’offre.</span></div>`;
+
 /* ---------- panel sections ---------- */
 function prepSectionsHTML(item) {
   if (item.kind !== "offre") return "";
@@ -50,8 +60,16 @@ function prepSectionsHTML(item) {
         <div id="prep-check-${k}"></div>
         <div class="prep-doc prose" id="prep-doc-${k}" hidden></div>
         ${k === "kit" ? kitChecklistHTML(item) : interviewChecklistHTML(item)}
-        ${k === "entretien" && bankForOffer(item.id).length ? `<button class="btn small" type="button" data-bank-for="${item.id}">S’entraîner sur ses ${plural(bankForOffer(item.id).length, "question", "questions")}</button>` : ""}
+        ${k === "entretien" ? interviewLinksHTML(item) : ""}
       </section>`).join("");
+}
+
+/** The interview tab holds the date, the preparation, the questions and the journal together. */
+function interviewLinksHTML(item) {
+  const n = bankForOffer(item.id).length;
+  const train = n ? `<button class="btn small" type="button" data-bank-for="${item.id}">S’entraîner sur ses ${plural(n, "question", "questions")}</button>` : "";
+  const goto = isUpcoming(item) ? `<button class="linkish" type="button" data-iv-goto="${item.id}">Tout préparer dans Entretiens</button>` : "";
+  return train || goto ? `<div class="row prep-links">${train}${goto}</div>` : "";
 }
 
 function prepStatusHTML(kind, item) {
@@ -75,18 +93,34 @@ function stackChipsHTML(f) {
   const sk = skills();
   const order = (t) => ({ ok: 0, travail: 1 }[sk[t]] ?? 2);
   return `<ul class="skill-chips">${tools.sort((a, b) => order(a) - order(b)).map((t) => `
-    <li class="skill-${sk[t] || "unset"}" title="${sk[t] ? SKILL_LABEL[sk[t]] : "pas encore classé (Statistiques)"}">${esc(t)}</li>`).join("")}</ul>`;
+    <li class="skill-${sk[t] || "unset"}" title="${sk[t] ? SKILL_LABEL[sk[t]] : "pas encore classé (Profil)"}">${esc(t)}</li>`).join("")}</ul>`;
 }
 /** Same names as the stats view: the server sends them in besoins.stack, keyed by the raw entries. */
 function canonSkill(raw) {
   return state.data.besoins?.alias?.[raw] || raw.replace(/\s*\(.*?\)/g, "").trim();
 }
 
+/** Where the convention's ticks go. « entretien » (keys « conv-… ») while the server only knows the kit and
+    interview lists; set it to « convention » once the server accepts that key: old ticks are still read. */
+const CONVENTION_KIND = "entretien";
+const legacyConv = (c) => (c?.entretien || []).filter((k) => k.startsWith("conv-"));
+
 function checklistHTML(kind, item, rows) {
-  const done = new Set(entry(item.id).coches?.[kind] || []);
+  const c = entry(item.id).coches;
+  const done = new Set([...(c?.[kind] || []), ...(kind === "convention" ? legacyConv(c) : [])]);
   return `<ul class="prep-check">${rows.filter((r) => r.body).map((r) => `
     <li><label><input type="checkbox" data-check="${kind}:${r.key}" ${done.has(r.key) ? "checked" : ""}>
       <span><strong>${r.label}</strong> ${r.body}</span></label></li>`).join("")}</ul>`;
+}
+/** Tick or untick one line of a checklist (panel or interview tab). */
+function toggleCheck(id, box) {
+  const [kind, key] = box.dataset.check.split(":");
+  const coches = { ...(entry(id).coches || {}) };
+  const set = new Set(coches[kind] || []);
+  if (box.checked) set.add(key); else set.delete(key);
+  coches[kind] = [...set];
+  if (kind === "convention" && !box.checked && legacyConv(coches).includes(key)) coches.entretien = coches.entretien.filter((k) => k !== key);
+  return trySave(id, { coches });
 }
 
 function kitChecklistHTML(item) {
@@ -172,7 +206,12 @@ function questionRowHTML(item, kind) {
     <div class="q-actions">${status}${q ? `<button class="linkish" type="button" data-q="${kind}" data-q-etat="">Effacer</button>` : ""}</div></li>`;
 }
 
+/** What to write to the recruiter: the follow-up when one is due, the questions before applying. */
 function questionsSectionHTML(item) {
+  return relanceSectionHTML(item) + recruiterQuestionsHTML(item);
+}
+
+function recruiterQuestionsHTML(item) {
   const kinds = neededQuestions(item);
   if (!kinds.length || !OPEN_STEPS.includes(item.status) && !Object.keys(questions(item.id)).length) return "";
   const pending = kinds.filter((k) => !questions(item.id)[k]);
@@ -181,9 +220,57 @@ function questionsSectionHTML(item) {
       <h3>À demander au recruteur</h3>
       <ul class="q-list">${kinds.map((k) => questionRowHTML(item, k)).join("")}</ul>
       ${pending.length ? `<details class="q-message"><summary>Message prêt à copier</summary>
-        <textarea class="draft" id="q-text" rows="7">${esc(questionMessage(item, pending))}</textarea>
-        <div class="row add-row"><button class="btn small" type="button" id="q-copy">${icons.copy} Copier</button>
-        <span class="hint">Rien n’est envoyé : copie-le dans ton mail ou sur le site de l’offre.</span></div></details>` : ""}
+        ${copyBlockHTML("q-text", questionMessage(item, pending), 7)}</details>` : ""}
+    </section>`;
+}
+
+/* ---------- a follow-up ready to copy, when an application waits for one ---------- */
+const SENT_ENTRY = /^(Candidature envoyée|Premier message envoyé)$/;
+function relanceMessage(item) {
+  const sent = (entry(item.id).history || []).filter((h) => SENT_ENTRY.test(h.text)).map((h) => h.date).sort().pop();
+  const project = item.project ? `, d’autant que mon expérience (${item.project.replace(/\.+$/, "")}) rejoint vos missions` : "";
+  return `Bonjour,\n\nJe me permets de revenir vers vous au sujet de ma candidature à l’offre « ${item.title} »${sent ? `, envoyée le ${dayLabel(sent)}` : ""}. `
+    + `Elle m’intéresse toujours beaucoup${project}.\n\n`
+    + "Pourriez-vous me dire où en est le recrutement ? Je reste disponible pour un échange quand cela vous convient.\n\nBien cordialement,\n";
+}
+function relanceSectionHTML(item) {
+  const n = entry(item.id).nextAction;
+  if (item.kind !== "offre" || item.status !== "envoye" || !/^relancer\b/i.test(n?.label || "")) return "";
+  const due = n.date <= todayISO();
+  return `
+    <section class="panel-section relance">
+      <h3>Relance</h3>
+      <p class="hint">${due ? "C’est le moment de relancer." : `Relance prévue ${esc(relative(n.date))}.`} Une fois le message parti, passe la fiche en « Relancé ».</p>
+      <details class="q-message" ${due ? "open" : ""}><summary>Message de relance prêt à copier</summary>
+        ${copyBlockHTML("relance-text", relanceMessage(item), 9)}</details>
+    </section>`;
+}
+
+/* ---------- after « Clos : acceptée »: what is left before the first day ---------- */
+function conventionSectionHTML(item) {
+  if (item.kind !== "offre" || item.status !== "clos" || entry(item.id).closeReason !== "acceptée") return "";
+  const r = state.data.reglages || {};
+  const paid = questions(item.id).paie?.montant;
+  const pay = paid != null ? `${paid.toLocaleString("fr-FR")} € par mois` : item.payMin != null ? item.pay : "";
+  const others = items().filter((o) => o.id !== item.id && o.kind === "offre" && ["envoye", "relance", "discussion"].includes(o.status));
+  const stage = !r.recherche || r.recherche === "stage";
+  const rows = [
+    { key: "conv-dates", label: "Dates :", body: `celles de la convention sont celles convenues${state.data.periode ? `, dans ta période (${esc(state.data.periode)})` : ""}.` },
+    { key: "conv-paie", label: "Gratification :", body: `le montant est écrit${pay ? ` (annoncé : ${esc(pay)})` : ""}.` },
+    { key: "conv-tuteur", label: "Tuteur en entreprise :", body: "son nom et son contact sont indiqués." },
+    { key: "conv-ecole", label: "Référent à l’école :", body: `il est désigné${r.formation?.ecole ? ` (${esc(r.formation.ecole)})` : ""}.` },
+    { key: "conv-envoi", label: "Circuit :", body: "la convention est demandée à l’école, remplie et transmise à l’entreprise." },
+    { key: "conv-signee", label: "Signatures :", body: "toi, l’entreprise et l’école ont signé, avant le premier jour." },
+    { key: "conv-autres", label: "Autres candidatures :", body: others.length ? `${plural(others.length, "est encore ouverte", "sont encore ouvertes")} : préviens-les, puis clos-les.` : "" },
+  ];
+  const message = "Bonjour,\n\nMerci pour l’attention portée à ma candidature. J’ai accepté une autre proposition et je retire donc ma candidature à l’offre « [intitulé] ».\n\nBien cordialement,\n";
+  return `
+    <section class="panel-section convention">
+      <h3>${stage ? "Convention de stage" : "Avant le premier jour"}</h3>
+      <p class="hint">Proposition acceptée. Ce qui reste à régler, souvent la dernière source de retard :</p>
+      ${checklistHTML(CONVENTION_KIND, item, rows)}
+      ${others.length ? `<details class="q-message"><summary>Message pour retirer tes autres candidatures</summary>
+        ${copyBlockHTML("conv-text", message, 6)}</details>` : ""}
     </section>`;
 }
 
@@ -191,6 +278,9 @@ function questionsSectionHTML(item) {
 const JOURNAL_LABELS = { questions: "Questions posées", coince: "Ce qui a coincé", ressenti: "Ressenti" };
 
 function journalSectionHTML(item) {
+  return conventionSectionHTML(item) + interviewJournalSectionHTML(item);
+}
+function interviewJournalSectionHTML(item) {
   const list = entry(item.id).journal || [];
   if (item.kind !== "offre" || (!list.length && !["discussion", "clos"].includes(item.status))) return "";
   const entries = list.map((j, i) => `
@@ -251,32 +341,61 @@ function autoRequest(item, status) {
 }
 
 /* ---------- stats: what the offers ask for ---------- */
-/** One row per tool the offers cite; with toggles (in Profil), you say where you stand on it. */
+const offersOf = (n, total) => `<span class="visually-hidden"> ${n > 1 ? "offres" : "offre"}${total ? ` sur ${total}` : ""}</span>`;
+/** One row per tool the offers cite (Statistiques), or one row per tool with where you stand on it (Profil). */
 function needsRowHTML(s, b, toggles) {
   const sk = skills();
+  const who = esc(s.offers.map((id) => orgShort(itemById(id) || { org: id })).join(", "));
+  if (toggles) {
+    return `
+    <li class="needs-row needs-row-skill">
+      <span class="needs-name" title="${who}">${esc(s.name)}</span>
+      <span class="hint needs-cited">${plural(s.n, "offre", "offres")}</span>
+      <span class="needs-toggle" role="group" aria-label="${esc(s.name)} : où tu en es">
+        ${Object.entries(SKILL_LABEL).map(([etat, label]) => `<button type="button" data-skill="${esc(s.name)}" data-etat="${etat}" aria-pressed="${sk[s.name] === etat}">${label}</button>`).join("")}
+      </span>
+    </li>`;
+  }
   return `
     <li class="needs-row">
-      <span class="needs-name" title="${esc(s.offers.map((id) => orgShort(itemById(id) || { org: id })).join(", "))}">${esc(s.name)}</span>
+      <span class="needs-name" title="${who}">${esc(s.name)}<span class="visually-hidden"> :</span></span>
       <span class="bar-track" aria-hidden="true"><span class="bar-fill" style="width:${Math.round((s.n / b.n) * 100)}%"></span></span>
-      <span class="needs-n">${s.n}<span class="visually-hidden"> offres sur ${b.n}</span></span>
-      ${toggles ? `<span class="needs-toggle" role="group" aria-label="${esc(s.name)} : où tu en es">
-        ${Object.entries(SKILL_LABEL).map(([etat, label]) => `<button type="button" data-skill="${esc(s.name)}" data-etat="${etat}" aria-pressed="${sk[s.name] === etat}">${label}</button>`).join("")}
-      </span>` : ""}
+      <span class="needs-n">${s.n}${offersOf(s.n, b.n)}</span>
     </li>`;
 }
 
+const PROFIL_SYNTAX = "Mise en forme : <code>## Titre</code>, <code>**gras**</code>, <code>- élément de liste</code>. L’aperçu à côté montre ce que lit la veille ; <kbd>Ctrl</kbd>+<kbd>S</kbd> enregistre.";
 /** Profil: where you stand on the tools the offers ask for. The kits read it. */
 function renderProfilNeeds() {
+  const field = $("#profil-text")?.closest(".field");
+  if (field && !$("#profil-syntax")) field.insertAdjacentHTML("beforeend", `<p class="hint profil-syntax" id="profil-syntax">${PROFIL_SYNTAX}</p>`);
   const el = $("#profil-needs");
   const b = state.data.besoins;
   const main = (b?.stack || []).filter((s) => s.n >= 2);
-  if (!main.length) { el.innerHTML = ""; return; }
+  const head = `<h2>Les outils que demandent les offres</h2>`;
+  if (!main.length) {
+    el.innerHTML = `<section class="needs">${head}
+      <p class="hint">Ils apparaîtront ici dès que deux offres citeront le même outil : tu pourras dire lesquels tu maîtrises.</p></section>`;
+    return;
+  }
   el.innerHTML = `
     <section class="needs">
-      <h2>Les outils que demandent les offres</h2>
-      <p class="hint">Dis où tu en es sur chacun : les kits de candidature mettent en avant ce que tu maîtrises et ne promettent pas le reste.</p>
-      <ul class="needs-list">${main.map((s) => needsRowHTML(s, b, true)).join("")}</ul>
+      ${head}
+      <p class="hint">Dis où tu en es sur chacun : les kits de candidature mettent en avant ce que tu maîtrises et ne promettent pas le reste. Leur fréquence est dans <button class="linkish" type="button" data-goto="stats">Statistiques</button>.</p>
+      <ul class="needs-list profil-needs-list">${main.map((s) => needsRowHTML(s, b, true)).join("")}</ul>
     </section>`;
+}
+
+/** A small bar chart read as a list: « 4 mois : 6 offres ». */
+function condBarsHTML(rows) {
+  rows = rows.filter((r) => r.value);
+  const max = Math.max(1, ...rows.map((r) => r.value));
+  return `<ul class="cond-list">${rows.map((r) => `
+    <li class="bar-row">
+      <span class="bar-label" title="${esc(r.label)}">${esc(r.label)}<span class="visually-hidden"> :</span></span>
+      <span class="bar-track" aria-hidden="true"><span class="bar-fill" style="width:${(r.value / max) * 100}%"></span></span>
+      <span class="bar-value">${r.value}${offersOf(r.value)}</span>
+    </li>`).join("")}</ul>`;
 }
 
 /** The tools most asked for; the long tail is one click away. */
@@ -289,7 +408,7 @@ function besoinsHTML() {
   const top = main.slice(0, TOP_TOOLS), rest = main.slice(TOP_TOOLS);
   const once = b.stack.filter((s) => s.n < 2).map((s) => s.name);
   const more = rest.length + once.length;
-  const cond = (title, counts) => (Object.values(counts).some(Boolean) ? `<section class="chart"><h3>${title}</h3>${bars(Object.entries(counts).map(([label, value]) => ({ label, value })))}</section>` : "");
+  const cond = (title, counts) => (Object.values(counts).some(Boolean) ? `<section class="chart"><h3>${title}</h3>${condBarsHTML(Object.entries(counts).map(([label, value]) => ({ label, value })))}</section>` : "");
   const fourMonths = b.duree[b.dureeOk] || 0, endOfStudies = b.niveau[b.niveauFin] || 0;
   const todo = main.filter((s) => sk[s.name] === "travail").map((s) => s.name);
   return `
@@ -301,7 +420,7 @@ function besoinsHTML() {
       <div class="needs-cols">
         <div>
           <h3>Outils et compétences cités</h3>
-          <ul class="needs-list plain">${top.map((s) => needsRowHTML(s, b, false)).join("")}</ul>
+          ${main.length ? `<ul class="needs-list plain">${top.map((s) => needsRowHTML(s, b, false)).join("")}</ul>` : `<p class="hint">Aucun outil n’est cité par deux offres ou plus.</p>`}
           ${more ? `<details class="side-fold needs-more">
             <summary>${plural(more, "autre outil", "autres outils")}</summary>
             ${rest.length ? `<ul class="needs-list plain">${rest.map((s) => needsRowHTML(s, b, false)).join("")}</ul>` : ""}
@@ -322,6 +441,11 @@ function renderOnlineStatus() {
   const el = $("#online-status");
   const on = state.data.online || {};
   const gone = items().filter(isGone);
+  const open = items().some((i) => i.kind === "offre" && i.status !== "clos");
+  if (!open && !gone.length) {
+    el.innerHTML = `<p class="hint">Aucune annonce à vérifier pour l’instant : Filon regarde si elles sont toujours en ligne dès que tu suis des offres.</p>`;
+    return;
+  }
   const when = on.verifie_le ? `Annonces vérifiées le ${dayLabel(on.verifie_le.slice(0, 10))} à ${on.verifie_le.slice(11, 16)}` : "Annonces jamais vérifiées";
   const verify = `<button class="btn small" type="button" id="verify-now">Vérifier maintenant</button>`;
   el.innerHTML = gone.length
@@ -347,6 +471,7 @@ async function verifyNow(btn) {
     toast(`Vérification impossible : ${err.message}`);
   }
   renderOnlineStatus();
+  $("#verify-now")?.focus();
 }
 
 /** Record a question asked or answered; the board is refreshed since an answer changes pay and flags. */
@@ -374,13 +499,12 @@ function setupPrep() {
     if (gone) return moveTo(gone.dataset.closeGone, "clos", { reason: "annonce retirée" });
     const bankFor = e.target.closest("[data-bank-for]");
     if (bankFor) return openBankFor(bankFor.dataset.bankFor);
+    const goto = e.target.closest("[data-iv-goto]");
+    if (goto) return openInterview(goto.dataset.ivGoto);
     const qb = e.target.closest("[data-q]");
     if (qb && id) return setQuestion(id, qb.dataset.q, qb.dataset.qEtat ? { etat: qb.dataset.qEtat, date: todayISO() } : null);
-    if (e.target.closest("#q-copy")) {
-      const ta = $("#q-text");
-      try { await navigator.clipboard.writeText(ta.value); toast("Message copié"); } catch { ta.select(); toast("Texte sélectionné : Ctrl+C pour copier"); }
-      return;
-    }
+    const copy = e.target.closest("[data-copy]");
+    if (copy) return copyDraft(document.getElementById(copy.dataset.copy));
     const jr = e.target.closest("[data-journal-remove]");
     if (jr && id) {
       const idx = Number(jr.dataset.journalRemove), removed = entry(id).journal[idx];
@@ -414,16 +538,12 @@ function setupPrep() {
   });
   $("#panel-inner").addEventListener("change", (e) => {
     const box = e.target.closest("[data-check]");
-    if (!box || !state.openId) return;
-    const [kind, key] = box.dataset.check.split(":");
-    const coches = { ...(entry(state.openId).coches || {}) };
-    const set = new Set(coches[kind] || []);
-    box.checked ? set.add(key) : set.delete(key);
-    coches[kind] = [...set];
-    trySave(state.openId, { coches });
+    if (box && state.openId) toggleCheck(state.openId, box);
   });
   $("#stats").addEventListener("click", (e) => { if (e.target.closest("[data-goto]")) showView(e.target.closest("[data-goto]").dataset.goto); });
   $("#profil-needs").addEventListener("click", async (e) => {
+    const go = e.target.closest("[data-goto]");
+    if (go) return showView(go.dataset.goto);
     const b = e.target.closest("[data-skill]");
     if (!b) return;
     const etat = b.getAttribute("aria-pressed") === "true" ? null : b.dataset.etat;

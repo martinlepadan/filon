@@ -26,6 +26,7 @@ import json
 import os
 import sys
 import tempfile
+from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -43,15 +44,87 @@ MIN_EVIDENCE = 1.5     # en dessous, l'affinité d'une offre est « inconnue »
 DEFAULT_EXPLORATION = 0.25
 
 
-def load_json(path: Path, default):
+class FichierIllisible(Exception):
+    """A data file exists but cannot be read: it is never overwritten until it is fixed or removed."""
+
+    def __init__(self, probleme: dict):
+        super().__init__(probleme["message"])
+        self.probleme = probleme
+
+
+# path -> problem, for the data files found unreadable at their last reading (shown by the app)
+ILLISIBLES: dict[str, dict] = {}
+
+
+def _set_aside(path: Path, raw: bytes) -> str:
+    """A copy of the unreadable file next to it (once per content): <name>.illisible-AAAAMMJJ-HHMMSS."""
+    for old in sorted(path.parent.glob(path.name + ".illisible-*")):
+        try:
+            if old.read_bytes() == raw:
+                return old.name
+        except OSError:
+            continue
+    dest = path.with_name(f"{path.name}.illisible-{datetime.now():%Y%m%d-%H%M%S}")
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (FileNotFoundError, json.JSONDecodeError):
+        dest.write_bytes(raw)
+    except OSError:
+        return ""
+    return dest.name
+
+
+def _unreadable(path: Path, why: str, raw: bytes | None) -> dict:
+    copy = _set_aside(path, raw) if raw is not None else ""
+    p = {"fichier": path.name, "code": "illisible", "grave": True,
+         "message": f"{path.name} est illisible ({why}). Filon ne l'écrase pas : "
+                    + (f"une copie est gardée dans {copy}. " if copy else "")
+                    + "Corrige-le (ou supprime-le pour repartir de zéro), puis recharge la page.",
+         "copie": copy or None}
+    ILLISIBLES[str(path)] = p
+    return p
+
+
+def load_json(path: Path, default, check=None):
+    """The file's content; default if it does not exist. If it exists but is unreadable (bad JSON, bad
+    encoding, a root of another type than default, or check(data) returns a reason), it is copied aside,
+    noted in ILLISIBLES (write_json then refuses it) and default is returned."""
+    try:
+        raw = path.read_bytes()
+    except FileNotFoundError:
+        ILLISIBLES.pop(str(path), None)
         return default
+    except OSError as e:
+        _unreadable(path, f"lecture impossible : {e.strerror or e}", None)
+        return default
+    try:
+        data = json.loads(raw.decode("utf-8-sig"))
+    except UnicodeDecodeError:
+        _unreadable(path, "encodage autre que UTF-8", raw)
+        return default
+    except json.JSONDecodeError as e:
+        _unreadable(path, f"JSON invalide ligne {e.lineno}, colonne {e.colno}", raw)
+        return default
+    why = None
+    if default is not None and not isinstance(data, type(default)):
+        why = f"{'un objet' if isinstance(default, dict) else 'une liste'} est attendu"
+    elif check:
+        why = check(data)
+    if why:
+        _unreadable(path, why, raw)
+        return default
+    ILLISIBLES.pop(str(path), None)
+    return data
+
+
+def writable(path: Path) -> None:
+    """Raise FichierIllisible if path was found unreadable at its last reading."""
+    p = ILLISIBLES.get(str(path))
+    if p:
+        raise FichierIllisible(p)
 
 
 def write_json(path: Path, data) -> None:
-    """Atomic write: a crash never leaves a half-written file behind."""
+    """Atomic write: a crash never leaves a half-written file behind. Refused on an unreadable file."""
+    writable(path)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-", suffix=".json")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -62,8 +135,29 @@ def write_json(path: Path, data) -> None:
         raise
 
 
+def write_text_atomic(path: Path, text: str | bytes) -> None:
+    """Same for a text (or binary) file: profil.md, drafts, cv.txt, ads."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-", suffix=path.suffix)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(text if isinstance(text, bytes) else text.encode("utf-8"))
+        os.replace(tmp, path)
+    except BaseException:
+        os.unlink(tmp)
+        raise
+
+
+def _gouts_problem(data: dict) -> str | None:
+    if not isinstance(data.get("swipes", {}), dict):
+        return "« swipes » n'est pas un objet"
+    if any(not isinstance(v, dict) for v in data.get("swipes", {}).values()):
+        return "un swipe n'est pas un objet"
+    return None
+
+
 def load_gouts() -> dict:
-    data = load_json(GOUTS, {})
+    data = load_json(GOUTS, {}, _gouts_problem)
     data.setdefault("exploration", DEFAULT_EXPLORATION)
     data.setdefault("swipes", {})
     return data
@@ -74,7 +168,8 @@ def save_gouts(data: dict) -> None:
 
 
 def load_tags() -> dict:
-    return load_json(ETIQUETTES, {}).get("offres", {})
+    data = load_json(ETIQUETTES, {}, lambda d: None if isinstance(d.get("offres", {}), dict) else "« offres » n'est pas un objet")
+    return {k: v for k, v in data.get("offres", {}).items() if isinstance(v, dict)}
 
 
 def tag_values(tags: dict, dim: str) -> list[str]:
@@ -99,8 +194,8 @@ def tag_scores(gouts: dict, tags: dict) -> dict:
     for oid, sw in gouts.get("swipes", {}).items():
         t = tags.get(oid)
         w = CHOICE_WEIGHT.get(sw.get("choice"))
-        if not t or w is None:
-            continue
+        if not t or w is None or (sw["choice"] == "non" and sw.get("doublon")):
+            continue      # a « non » to a duplicate says nothing about tastes
         reasons = sw.get("reasons") or []
         for dim in DIMS:
             f = dim_factor(dim, sw["choice"], reasons)

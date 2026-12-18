@@ -2,8 +2,13 @@
 
 import json
 import shutil
+import socketserver
 
 from tests import DATA
+
+# The test servers run serve_forever(): it checks for shutdown() every 0.5 s by default, so each
+# class that stops a server lost up to half a second. 0.05 s is plenty on a local socket.
+socketserver.BaseServer.serve_forever.__defaults__ = (0.05,)
 
 OFFRES = """id;date_vue;structure;intitule;lieu;duree;date_limite;url;note;statut;projet_a_mettre_en_avant;notes
 1;2026-12-01;Alpha Lab (Paris);Stage NLP;Paris;6 mois;2027-01-15;https://jobs.example.com/alpha/1;5;nouvelle;Projet RAG;Éthique ✅ : rien de notable. 1 200 €/mois brut. BLOQUANT : 6 mois.

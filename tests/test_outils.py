@@ -91,10 +91,6 @@ class CvText(unittest.TestCase):
         self.assertEqual(cv.tidy("a\r\n\n\n\nb   \f"), "a\n\nb\n")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class Demo(unittest.TestCase):
     def test_demo_fills_an_empty_folder_and_nothing_else(self):
         import os
@@ -113,3 +109,7 @@ class Demo(unittest.TestCase):
                     "print(len(s['items']), len(s['fiches']), s['periode'])")
             out = subprocess.run([sys.executable, "-c", code], env=env, cwd=script.parent, capture_output=True, text=True)
             self.assertEqual(out.stdout.strip(), "13 8 4 mois, de mai à août 2027")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -79,17 +79,38 @@ def check_command(cmd: str, cwd: str, project: str, always: list[str], listed: l
             if blocked(rest, project, always, listed):
                 return root
     # 2. every word that looks like a path, relative ones included (« .. », « donnees/pieces/x »), read from
-    # the folder the command is in at that point: « cd /tmp/x; cat ../y » reads /tmp/y
-    for segment in re.split(r"&&|\|\||[;\n|&]", text):
-        try:
-            words = shlex.split(segment, comments=False, posix=True)
-        except ValueError:
-            words = segment.split()
-        if (r := check_words(words, text, cwd, project, always, listed)):
-            return r
-        if len(words) >= 2 and words[0] in ("cd", "pushd"):
+    # the folders the command may be in at that point: « cd /tmp/x; cat ../y » reads /tmp/y. A cd that may fail
+    # or not carry over (missing folder, « || », a pipe, « & ») keeps the old folder too, and each one is checked.
+    # The command is cut on its operators by a lexer that knows quotes: a « ; cd /tmp ; » inside a string is not a cd.
+    try:
+        lex = shlex.shlex(text.replace("\n", ";"), posix=True, punctuation_chars=True)
+        lex.whitespace_split = True
+        tokens = list(lex)
+    except ValueError:                                     # unbalanced quotes: no cd is believed
+        tokens = None
+    if tokens is None:
+        return check_words(text.split(), text, cwd, project, always, listed)
+    # a cd in a subshell, a $( ), backquotes or a function does not move the shell: then no cd is believed
+    trust_cd = not any(t in ("(", ")", "{", "}") for t in tokens) and "`" not in text and "$(" not in text
+    segments, current = [], []
+    for t in tokens:
+        if t and set(t) <= set(";&|"):
+            segments.append((current, t))
+            current = []
+        else:
+            current.append(t)
+    segments.append((current, ""))
+    cwds = [cwd]
+    for words, after in segments:
+        for here in cwds:
+            if (r := check_words(words, text, here, project, always, listed)):
+                return r
+        if trust_cd and len(words) >= 2 and words[0] in ("cd", "pushd") and after not in ("|", "||", "&", "|&"):
             target = os.path.expanduser(words[-1])
-            cwd = os.path.realpath(target if os.path.isabs(target) else os.path.join(cwd, target))
+            new = [os.path.realpath(target if os.path.isabs(target) else os.path.join(c, target)) for c in cwds]
+            # sure only when the folder exists and can be entered, and nothing runs whether cd worked or not
+            sure = all(os.path.isdir(n) and os.access(n, os.X_OK) for n in new) and after in ("&&", ";", "")
+            cwds = list(dict.fromkeys(new if sure else cwds + new))
     return None
 
 

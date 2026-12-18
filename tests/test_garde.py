@@ -16,6 +16,7 @@ class Garde(unittest.TestCase):
         self.root = Path(self.tmp.name).resolve() / "perso"            # holds personal papers…
         self.project = self.root / "stage" / "filon"                    # …and, inside, the project
         (self.project / ".claude").mkdir(parents=True)
+        (Path(self.tmp.name) / "dl").mkdir()
         (self.project / "app").mkdir()
         (self.root / "stage" / "carte.pdf").write_text("x")
         (self.project / ".claude" / "dossiers-proteges.txt").write_text(f"# commentaire\n{self.root}\n")
@@ -40,7 +41,11 @@ class Garde(unittest.TestCase):
     def test_protected_folders_are_refused(self):
         for cmd in ["cat ../carte.pdf", "cd .. && ls", f"ls {self.root}/stage", f"cat {self.root}/stage/*.pdf",
                     f"python3 -c \"open('{self.root}/stage/carte.pdf')\"", f"cat {self.project}/../carte.pdf",
-                    f"grep -r passeport {self.root.parent}", "cd app && cat ../../carte.pdf", "cat donnees/pieces/cv.pdf", "ls donnees/sauvegardes"]:
+                    f"grep -r passeport {self.root.parent}", "cd app && cat ../../carte.pdf",
+                    "cd /pas/de/dossier; cat ../carte.pdf", "cd /tmp || cat ../carte.pdf", "cd /tmp | cat ../carte.pdf",
+                    'echo "x; cd /tmp ;" ; cat ../carte.pdf', "(cd /tmp); cat ../carte.pdf", "cd /tmp & cat ../carte.pdf",
+                    'echo "a\nb"; cat ../carte.pdf',
+                    "cat donnees/pieces/cv.pdf", "ls donnees/sauvegardes"]:
             self.assertTrue(self.refused("Bash", command=cmd), cmd)
         self.assertTrue(self.refused("Read", file_path=str(self.root / "stage" / "sous" / "photo.png")))
         self.assertTrue(self.refused("Read", file_path=str(self.project / "donnees" / "pieces" / "a.pdf")))

@@ -267,6 +267,53 @@ function updateTriButton() {
   $("#tri-badge").innerHTML = n ? `${n}<span class="visually-hidden"> ${n > 1 ? "offres" : "offre"} à trier</span>` : "";
 }
 
+/* ---------- « Aujourd'hui »: the newest offers to sort, one click each, without opening the pile ---------- */
+const TODAY_SORT = 3;
+function todaySortHTML() {
+  const pending = pendingOffers()
+    .sort((a, b) => (b.seen || "").localeCompare(a.seen || "") || (b.score ?? 0) - (a.score ?? 0));
+  if (!pending.length) return "";
+  const row = (i) => {
+    const who = esc(orgShort(i));
+    const facts = [i.score != null ? `${i.score}/5` : "", i.payMin == null ? "paie inconnue" : esc(i.pay), esc(placeShort(i))].filter(Boolean).join(SEP);
+    return `<li class="today-sort-row">
+      <button class="linked-btn grow" type="button" data-open="${i.id}"><span class="linked-name">${esc(typo(i.title))}</span>
+        <span class="linked-sub">${who}${facts ? `${SEP}${facts}` : ""}</span></button>
+      <span class="row today-sort-acts">
+        <button class="btn ghost small" type="button" data-quick="non" data-id="${i.id}" aria-label="Écarter ${who}">Écarter</button>
+        <button class="btn small" type="button" data-quick="oui" data-id="${i.id}" aria-label="Garder ${who}">Garder</button>
+        <button class="btn ghost small" type="button" data-quick="coeur" data-id="${i.id}" aria-label="Coup de cœur pour ${who}">Coup de cœur</button>
+      </span></li>`;
+  };
+  return `
+    <section class="today-sort" aria-labelledby="today-sort-title">
+      <h3 class="today-sort-title" id="today-sort-title">À trier <span class="count">${pending.length}</span></h3>
+      <ul class="today-sort-list">${pending.slice(0, TODAY_SORT).map(row).join("")}</ul>
+      <button class="btn ghost small" type="button" data-sort-all aria-keyshortcuts="t">Tout trier <kbd>t</kbd></button>
+    </section>`;
+}
+/** A choice made from « Aujourd'hui »: the same as in the pile (a « non » closes a card in « Nouveau »), with undo. */
+async function quickSwipe(id, choice) {
+  if (tri.busy || !CHOICE_LABEL[choice]) return;
+  const item = itemById(id);
+  tri.busy = true;
+  try {
+    await swipeApi(id, { choice });
+    renderBoard();
+    updateTriButton();
+    const next = $("#agenda [data-quick]") || $("#agenda [data-today-more]") || $("#today-title");
+    next?.focus?.({ preventScroll: true });
+    toast(`${orgShort(item)} : ${CHOICE_LABEL[choice]}`, async () => {
+      await swipeApi(id, { undo: true });
+      renderBoard();
+      updateTriButton();
+    });
+  } catch (err) {
+    toast(`Échec du tri : ${err.message}`);
+  }
+  tri.busy = false;
+}
+
 /* ---------- actions ---------- */
 /** POST to the swipe route and merge what it returns into the state. */
 async function swipeApi(id, body) { Object.assign(state.data, await api(`/api/swipe/${id}`, body)); }

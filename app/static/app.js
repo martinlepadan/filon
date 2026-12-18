@@ -644,10 +644,12 @@ function renderAgenda() {
     <ol class="route">${all.slice(0, ROUTE_STOPS).map((s) => `<li>${stop(s)}</li>`).join("")}</ol>
     ${rest > 0 ? `<button class="btn ghost today-more" type="button" data-today-more aria-expanded="${state.todayOpen}">${state.todayOpen ? "Replier" : `Voir les ${rest} autres`}</button>` : ""}
     ${rest > 0 && state.todayOpen ? `<ol class="today-all">${all.slice(ROUTE_STOPS).map((s) => `<li>${stop(s)}</li>`).join("")}</ol>` : ""}`;
+  const sortStrip = typeof todaySortHTML === "function" ? todaySortHTML() : "";   // tri.js: the newest offers, sorted here
   // drawn again only when it changed: a search typed above the board leaves it (and its focus) alone
-  if (html === agendaHTML && el.innerHTML) return;
-  agendaHTML = html;
-  el.innerHTML = html;
+  const full = html + sortStrip;
+  if (full === agendaHTML && el.innerHTML) return;
+  agendaHTML = full;
+  el.innerHTML = full;
 }
 
 /* ---------- drag and drop ----------
@@ -1691,13 +1693,15 @@ function renderStats() {
   else if (sent.length) lead.push("Le taux de réponse s’affichera à partir de trois envois.");
   lead.push(due.length ? `<strong class="is-late">${plural(due.length, "action est due", "actions sont dues")}</strong> aujourd’hui ou en retard.` : "Rien n’est en retard.");
   const later = sent.length && sent.length < BILAN_MIN
-    ? `<p class="hint">À partir de ${BILAN_MIN} envois, Filon te montrera ce qui obtient des réponses (note, affinité, type de structure, site). Tu en es à ${sent.length}.</p>` : "";
+    ? `<p class="hint">À partir de ${BILAN_MIN} envois, Filon te montrera ce qui obtient des réponses (note, affinité, type de structure, site, rémunération). Tu en es à ${sent.length}.</p>` : "";
 
   $("#stats").innerHTML = `
     <p class="stats-lead">${lead.join(" ")}</p>${later}
+    ${typeof weekHTML === "function" ? weekHTML(all) : ""}
     <div class="charts">
       ${chartHTML("Où en sont les fiches", COLUMNS.map((c) => ({ label: `${c.hall}. ${c.title}`, value: all.filter((i) => i.status === c.id).length })), "Aucune fiche pour l’instant.")}
       ${chartHTML("Offres par note", [5, 4, 3, 2, 1].map((n) => ({ label: `${n} sur 5`, value: offers.filter((o) => o.score === n).length })), "Aucune offre notée par la veille pour l’instant.")}
+      ${typeof payChartHTML === "function" ? payChartHTML(offers) : ""}
       ${questionsChartHTML(offers)}
       ${contacts.length ? chartHTML("Contacts", [
         { label: "Privé", value: contacts.filter((c) => c.type === "privé").length },
@@ -1749,6 +1753,7 @@ function bilanHTML(sent, answered) {
     ["Affinité du tri", (i) => (i.kind === "offre" ? band(i) : null)],
     ["Type de structure", (i) => (i.kind === "offre" ? (tagsOf(i).structure ? tagLabel(tagsOf(i).structure) : "non étiquetée") : i.type || "contact")],
     ["Canal", site],
+    ["Rémunération", (i) => (i.kind !== "offre" ? null : typeof payBand === "function" ? payBand(i) || "non indiquée" : null)],
   ];
   const table = ([title, keyOf]) => {
     const rows = new Map();
@@ -1915,9 +1920,19 @@ function setupKeys() {
       openPanel(order[next].id);
       return;
     }
-    if (state.openId && /^[1-6]$/.test(e.key)) {
+    // the card that has the focus (on the board or in the table) moves without being opened; else the open one
+    const focused = document.activeElement?.closest?.("#board .card[data-id], #table tr[data-id]")?.dataset.id;
+    const target = focused || state.openId;
+    if (target && /^[1-6]$/.test(e.key)) {
       e.preventDefault();
-      moveTo(state.openId, COLUMNS[Number(e.key) - 1].id);
+      moveTo(target, COLUMNS[Number(e.key) - 1].id);
+      return;
+    }
+    if (focused && e.shiftKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+      const at = COLUMNS.findIndex((c) => c.id === itemById(focused)?.status);
+      const to = COLUMNS[at + (e.key === "ArrowRight" ? 1 : -1)];
+      e.preventDefault();
+      if (at >= 0 && to) moveTo(focused, to.id);
     }
   });
 }
@@ -2097,6 +2112,9 @@ function setupBoard() {
   document.querySelectorAll("[data-layout]").forEach((x) => x.setAttribute("aria-checked", x.dataset.layout === state.layout));
   $("#agenda").addEventListener("click", (e) => {
     if (e.target.closest("[data-today-more]")) { state.todayOpen = !state.todayOpen; renderAgenda(); $("#agenda [data-today-more]")?.focus(); return; }
+    const quick = e.target.closest("[data-quick]");
+    if (quick) { quickSwipe(quick.dataset.id, quick.dataset.quick); return; }
+    if (e.target.closest("[data-sort-all]")) { openTri(); return; }
     const b = e.target.closest("[data-open]");
     if (b) openPanel(b.dataset.open);
   });

@@ -274,11 +274,35 @@ function conventionSectionHTML(item) {
     </section>`;
 }
 
+/* ---------- after a refusal: ask what was missing (the answer goes in the journal) ---------- */
+const REFUS_FRESH_DAYS = 30;   // later than that, a request for feedback rarely gets one: folded
+function refusMessage(item) {
+  const met = (entry(item.id).journal || []).length > 0 || (entry(item.id).history || []).some((h) => /^Réponse reçue$/.test(h.text));
+  return `Bonjour,\n\nMerci pour votre réponse${met ? " et pour le temps consacré à nos échanges" : ""} concernant l’offre « ${item.title} ». `
+    + "Je la comprends, même si je regrette de ne pas rejoindre votre équipe.\n\n"
+    + "Si vous en avez la possibilité, pourriez-vous me dire en quelques mots ce qui a manqué à ma candidature ? "
+    + "Votre retour m’aidera pour les prochaines.\n\nBien cordialement,\n";
+}
+function refusSectionHTML(item) {
+  if (item.kind !== "offre" || item.status !== "clos" || entry(item.id).closeReason !== "refus") return "";
+  const closed = (entry(item.id).history || []).filter((h) => /^Clos : refus/.test(h.text)).map((h) => h.date).sort().pop();
+  const fresh = !closed || daysBetween(closed, todayISO()) <= REFUS_FRESH_DAYS;
+  return `
+    <section class="panel-section refus">
+      <h3>Demander un retour</h3>
+      <p class="hint">${fresh ? "Un refus est l’occasion de savoir ce qui a manqué : beaucoup de recruteurs répondent en deux lignes."
+        : `Le refus date d’il y a ${daysBetween(closed, todayISO())} jours : une demande de retour a peu de chances d’aboutir, mais rien ne l’empêche.`}
+        Note la réponse dans « Après l’entretien », rubrique « Ce qui a coincé » : les prochaines préparations s’en servent, et les statistiques comptent les retours.</p>
+      <details class="q-message" ${fresh ? "open" : ""}><summary>Message prêt à copier</summary>
+        ${copyBlockHTML("refus-text", refusMessage(item), 8)}</details>
+    </section>`;
+}
+
 /* ---------- after an interview: what was asked, what went wrong (read by the next preparations) ---------- */
 const JOURNAL_LABELS = { questions: "Questions posées", coince: "Ce qui a coincé", ressenti: "Ressenti" };
 
 function journalSectionHTML(item) {
-  return conventionSectionHTML(item) + interviewJournalSectionHTML(item);
+  return conventionSectionHTML(item) + refusSectionHTML(item) + interviewJournalSectionHTML(item);
 }
 function interviewJournalSectionHTML(item) {
   const list = entry(item.id).journal || [];
@@ -540,7 +564,11 @@ function setupPrep() {
     const box = e.target.closest("[data-check]");
     if (box && state.openId) toggleCheck(state.openId, box);
   });
-  $("#stats").addEventListener("click", (e) => { if (e.target.closest("[data-goto]")) showView(e.target.closest("[data-goto]").dataset.goto); });
+  $("#stats").addEventListener("click", (e) => {
+    if (e.target.closest("[data-goto]")) return showView(e.target.closest("[data-goto]").dataset.goto);
+    const open = e.target.closest("a[data-open]");          // « Ta semaine »: a card of the coming days
+    if (open) { e.preventDefault(); openFromLink(open.dataset.open); }
+  });
   $("#profil-needs").addEventListener("click", async (e) => {
     const go = e.target.closest("[data-goto]");
     if (go) return showView(go.dataset.goto);

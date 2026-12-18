@@ -1297,3 +1297,36 @@ dialog.keys-dialog { width: min(780px, 94vw); }
 .data-errors strong { color: var(--late); }
 .data-errors ul { margin: 4px 0 0; padding-left: 18px; }
 .data-errors summary { margin-top: 4px; cursor: var(--cur-pen); text-decoration: underline; text-underline-offset: 3px; }
+
+/* ---------- « Aujourd'hui »: the newest offers sorted on the spot ---------- */
+.today-sort { grid-column: 1 / -1; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 6px 26px;
+  padding-top: 10px; border-top: 1px solid var(--rule); }
+.today-sort-title { margin: 4px 0 0; font: 800 22px/1.05 var(--sans); font-stretch: 70%; white-space: nowrap; }
+.today-sort-title .count { font-weight: 650; color: var(--ink-2); font-size: 16px; }
+.today-sort-list { list-style: none; margin: 0; padding: 0; min-width: 0; }
+.today-sort-row { display: flex; align-items: center; gap: 12px; padding: 4px 0; border-bottom: 1px solid var(--rule); }
+.today-sort-row:last-child { border-bottom: 0; }
+.today-sort-row .linked-btn { display: grid; min-width: 0; }
+.today-sort-row .linked-name, .today-sort-row .linked-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.today-sort-acts { flex: none; gap: 6px; }
+.today-sort > [data-sort-all] { justify-self: end; white-space: nowrap; margin-top: 2px; }
+@media (max-width: 1000px) {
+  .today-sort { grid-template-columns: minmax(0, 1fr) auto; }
+  .today-sort-list { grid-column: 1 / -1; grid-row: 2; }
+}
+@media (max-width: 760px) {
+  .today-sort-row:nth-child(n + 2) { display: none; }   /* on a phone, one offer: the board stays in view */
+  .today-sort-row { flex-wrap: wrap; }
+  .today-sort-acts { width: 100%; justify-content: flex-end; }
+}
+
+/* ---------- statistics: the week ---------- */
+.week { max-width: 760px; margin: 8px 0 28px; padding: 14px 0 6px; border-top: var(--line) solid var(--ink); }
+.week h2 { margin: 0 0 6px; font: 800 30px/1.02 var(--sans); font-stretch: 68%; }
+.week h3 { margin: 14px 0 6px; font: 700 15px/1.3 var(--sans); }
+.week p { margin: 0 0 8px; }
+.week-next { list-style: none; margin: 0; padding: 0; }
+.week-next li { display: grid; grid-template-columns: 9em minmax(0, 1fr); gap: 12px; padding: 4px 0; border-bottom: 1px solid var(--rule); }
+.week-next .date { color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.week-next a { color: var(--ink); text-underline-offset: 3px; }
+@media (max-width: 760px) { .week-next li { grid-template-columns: 1fr; gap: 0; } }

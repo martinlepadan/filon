@@ -38,19 +38,16 @@ function weekHTML(all) {
 
   const done = [];
   if (now.found) done.push(`la veille a trouvé ${plural(now.found, "offre", "offres")}`);
-  if (now.sent) done.push(`${plural(now.sent, "candidature est partie", "candidatures sont parties")}`);
+  if (now.sent) done.push(`${plural(now.sent, "candidature est partie", "candidatures sont parties")} (${before.sent} la semaine d’avant)`);
   if (now.followed) done.push(`${plural(now.followed, "relance", "relances")}`);
   if (now.answers) done.push(`${plural(now.answers, "réponse reçue", "réponses reçues")}${now.refusals ? `, dont ${plural(now.refusals, "refus", "refus")}` : ""}`);
   let sentence = done.length
     ? `Ces sept derniers jours, ${done.join(", ")}.`
     : "Rien de noté ces sept derniers jours : ni envoi, ni réponse, ni nouvelle offre.";
-  if (now.sent || before.sent) {
-    sentence += now.sent > before.sent ? ` C’est plus que la semaine d’avant (${before.sent}).`
-      : now.sent < before.sent ? ` La semaine d’avant, ${plural(before.sent, "envoi", "envois")}.` : " Autant que la semaine d’avant.";
-  }
+  if (!now.sent && before.sent) sentence += ` La semaine d’avant, ${plural(before.sent, "candidature était partie", "candidatures étaient parties")}.`;
   const nextLines = [
-    ...coming.map(({ i, n }) => ({ date: n.date, text: `${n.label} : ${i.org}`, id: i.id })),
-    ...deadlines.map((i) => ({ date: i.deadline, text: `date limite : ${i.org}, ${i.title}`, id: i.id })),
+    ...coming.map(({ i, n }) => ({ date: n.date, text: `${n.label} : ${orgShort(i)}`, id: i.id })),
+    ...deadlines.map((i) => ({ date: i.deadline, text: `date limite : ${orgShort(i)}, ${i.title}`, id: i.id })),
   ].sort((a, b) => a.date.localeCompare(b.date)).slice(0, 8);
   const refusNoFeedback = all.filter((i) => i.kind === "offre" && i.status === "clos" && entry(i.id).closeReason === "refus"
     && !(entry(i.id).journal || []).some((j) => j.coince)

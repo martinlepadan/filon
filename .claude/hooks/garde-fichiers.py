@@ -139,19 +139,28 @@ def check_words(words: list[str], text: str, cwd: str, project: str, always: lis
     return None
 
 
-def main() -> None:
-    data = json.load(sys.stdin)
-    tool, args = data.get("tool_name", ""), data.get("tool_input") or {}
-    project = project_dir(data)
-    cwd = os.path.realpath(data.get("cwd") or project)
-    always, listed = roots(project)
-    found = None
+def deny(found: str) -> None:
+    """Write the refusal and stop at once: nothing after this can let the command through."""
+    sys.stdout.write(json.dumps({"hookSpecificOutput": {
+        "hookEventName": "PreToolUse", "permissionDecision": "deny",
+        "permissionDecisionReason": f"Dossier protégé ({found}) : Filon n'y touche pas. Si c'est voulu, "
+                                    "fais-le toi-même, hors de Claude."}}, ensure_ascii=False) + "\n")
+    sys.stdout.flush()
+    os._exit(0)
 
-    def too_long(*_):
-        raise TimeoutError
-    signal.signal(signal.SIGALRM, too_long)
-    signal.alarm(6)                          # under the hook's 10 s: past it the command would run unchecked
+
+def main() -> None:
+    # Past 6 s (the hook's limit is 10 s, after which the command would run unchecked) the signal handler
+    # refuses and exits by itself: no exception that a library could catch and swallow.
+    signal.signal(signal.SIGALRM, lambda *_: deny("(vérification trop longue)"))
+    signal.alarm(6)
     try:
+        data = json.load(sys.stdin)
+        tool, args = data.get("tool_name", ""), data.get("tool_input") or {}
+        project = project_dir(data)
+        cwd = os.path.realpath(data.get("cwd") or project)
+        always, listed = roots(project)
+        found = None
         if tool == "Bash":
             found = check_command(str(args.get("command", "")), cwd, project, always, listed)
         else:
@@ -160,13 +169,11 @@ def main() -> None:
                     found = found or check_path(str(args[key]), cwd, project, always, listed)
             if tool == "Glob" and args.get("pattern") and os.path.isabs(str(args["pattern"])):
                 found = found or check_path(str(args["pattern"]), cwd, project, always, listed)
-    except Exception:                       # never let a bug in this guard open the door: refused
-        found = "(commande non analysable)"
+    except BaseException:                   # never let a bug in this guard open the door: refused
+        deny("(commande non analysable)")
+    signal.alarm(0)
     if found:
-        print(json.dumps({"hookSpecificOutput": {
-            "hookEventName": "PreToolUse", "permissionDecision": "deny",
-            "permissionDecisionReason": f"Dossier protégé ({found}) : Filon n'y touche pas. Si c'est voulu, "
-                                        "fais-le toi-même, hors de Claude."}}, ensure_ascii=False))
+        deny(found)
 
 
 if __name__ == "__main__":

@@ -56,7 +56,20 @@ GONE_TEXT = re.compile(
     re.I,
 )
 # the title of an error page: starts with the error, or says the page is not found (a job about « error analysis » is not one)
-ERROR_TITLE = re.compile(r"<title[^>]*>\s*((?:(?:erreur|error)(?:\s*\d{3})?\s*(?=[-–—:|<])|404\b|[^<]*(?:not found|introuvable|non trouvée|n['’]existe pas))[^<]*)</title>", re.I)
+# Two steps, both linear: the title first (bounded), then what it says. A single pattern with two [^<]* around
+# the « not found » words backtracked quadratically on a long title, which a hostile page could send.
+TITLE = re.compile(r"<title[^>]{0,200}>([^<]{0,300})</title>", re.I)
+ERROR_START = re.compile(r"\s*(?:(?:erreur|error)(?:\s{0,3}\d{3})?\s*(?:[-–—:|]|$)|404\b)", re.I)
+ERROR_WORDS = re.compile(r"not found|introuvable|non trouvée|n['’]existe pas", re.I)
+
+
+def error_title(body: str) -> str | None:
+    """The title of the page if it is an error page's, else None."""
+    m = TITLE.search(body)
+    if not m:
+        return None
+    title = m[1]
+    return title if ERROR_START.match(title) or ERROR_WORDS.search(title) else None
 # sites that refuse automated reads: not asked, said « non vérifiable » with the reason
 AGGREGATORS = {"hellowork.com": "HelloWork", "indeed.": "Indeed", "apec.fr": "l'APEC", "jobteaser.com": "JobTeaser",
                "welcometothejungle.com": "Welcome to the Jungle", "linkedin.com": "LinkedIn"}
@@ -207,9 +220,9 @@ def check(url: str) -> dict:
         m = GONE_TEXT.search(body)
         if m:
             return {"etat": "retiree", "detail": f"la page dit « {m.group(0)} »"}
-        t = ERROR_TITLE.search(body)
+        t = error_title(body)
         if t:
-            return {"etat": "retiree", "detail": f"page d'erreur (titre « {' '.join(t[1].split())[:60]} »)"}
+            return {"etat": "retiree", "detail": f"page d'erreur (titre « {' '.join(t.split())[:60]} »)"}
         return {"etat": "en_ligne", "detail": "page accessible"}
     return {"etat": "inconnu", "detail": f"HTTP {code}" if code else f"pas de réponse ({body})"}
 

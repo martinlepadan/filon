@@ -138,3 +138,15 @@ class Summary(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TitreErreur(unittest.TestCase):
+    def test_error_titles_and_long_titles(self):
+        import time
+        import verifier
+        for title, is_error in [("Erreur 404 - Inria", True), ("Page not found", True), ("404 | Site", True), ("Erreur", True),
+                                ("Stage error analysis", False), ("Errors in ML - Acme", False)]:
+            self.assertEqual(bool(verifier.error_title(f"<title>{title}</title>")), is_error, title)
+        start = time.monotonic()
+        verifier.error_title("<title>" + "a" * 1_000_000 + "</title>")   # a hostile page: still instant
+        self.assertLess(time.monotonic() - start, 1)

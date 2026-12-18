@@ -149,6 +149,11 @@ class Entreprises(unittest.TestCase):
         self.assertEqual([a[0] for a in alerts], ["entreprise:https://x.example/1"])
         self.assertEqual(alerte.pending_alerts([], {"entreprise:https://x.example/1": "2026-12-01"}, {}, found), [])
 
+    def test_found_offer_already_followed_is_not_notified(self):
+        found = {"https://x.example/1/": {"etat": "nouvelle", "entreprise": "Alpha", "titre": "Stage"}}
+        followed = [{"kind": "offre", "status": "clos", "url": "https://X.example/1#apply"}]
+        self.assertEqual(alerte.pending_alerts(followed, {}, {}, found), [])
+
 
 class NouveautesApi(unittest.TestCase):
     @classmethod

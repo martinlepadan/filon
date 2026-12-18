@@ -100,9 +100,9 @@ function canonSkill(raw) {
   return state.data.besoins?.alias?.[raw] || raw.replace(/\s*\(.*?\)/g, "").trim();
 }
 
-/** Where the convention's ticks go. « entretien » (keys « conv-… ») while the server only knows the kit and
-    interview lists; set it to « convention » once the server accepts that key: old ticks are still read. */
-const CONVENTION_KIND = "entretien";
+/** Where the convention's ticks go: their own list. Ticks saved before it existed sit in « entretien »
+    as « conv-… » keys: still read, and unticking one removes it there too. */
+const CONVENTION_KIND = "convention";
 const legacyConv = (c) => (c?.entretien || []).filter((k) => k.startsWith("conv-"));
 
 function checklistHTML(kind, item, rows) {

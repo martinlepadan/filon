@@ -196,7 +196,9 @@ function renderWatch() {
   renderWatchStatus();
   const w = watch();
   const fresh = watchNew();
-  const ignored = Object.entries(w.trouvees || {}).filter(([, f]) => f.etat === "ignoree").map(([url, f]) => ({ url, ...f }));
+  const setAside = (etat) => Object.entries(w.trouvees || {}).filter(([, f]) => f.etat === etat).map(([url, f]) => ({ url, ...f }));
+  const ignored = setAside("ignoree");
+  const dropped = setAside("ecartee");          // sorted out by the veille, not by you
   const when = w.verifie_le ? `Dernière lecture le ${dayLabel(w.verifie_le.slice(0, 10))} à ${w.verifie_le.slice(11, 16)}.` : "Jamais lues pour l’instant.";
   const offerRow = (f, actions) => `<li class="watch-offer">
       <div class="grow"><span class="linked-name">${esc(f.titre)}</span><br>
@@ -204,14 +206,15 @@ function renderWatch() {
       <div class="row">${extLinkHTML({ url: f.url, kind: "offre" }, "Voir", "btn small")}${actions}</div></li>`;
   const companies = w.suivies.map((c) => {
     const r = w.resultats?.[c.cle];
-    const res = r ? (r.erreur ? `<span class="gone-text">${esc(r.erreur)}</span>` : `${plural(r.offres, "offre", "offres")} en ligne, ${r.retenues} pour toi`) : "pas encore lue";
+    const res = r ? (r.erreur ? `<span class="gone-text">${esc(r.erreur)}</span>`
+      : `${plural(r.offres, "offre", "offres")} en ligne, ${r.retenues} pour toi${r.remarque ? ` (${esc(r.remarque)})` : ""}`) : "pas encore lue";
     return `<li><div class="grow"><span class="linked-name">${esc(c.nom)}</span><br>
       <span class="linked-sub">${esc(w.sites?.[c.ats] || c.ats)}, ${res}${c.source === "sources.md" ? ", depuis sources.md" : ""}</span></div>
       ${c.source === "app" ? `<button class="btn ghost small remove" type="button" data-watch-remove="${esc(c.cle)}" aria-label="Ne plus suivre ${esc(c.nom)}" title="Ne plus suivre">${icons.close}</button>` : ""}</li>`;
   }).join("");
   $("#digest-body").innerHTML = `
     <h2 class="watch-title">Entreprises suivies</h2>
-    <p>Filon lit directement la liste des offres que ces entreprises publient (Ashby, Greenhouse, Lever, Workable, SmartRecruiters), sans passer par l’IA ni dépenser ton accès à Claude.
+    <p>Filon lit directement la liste des offres que ces entreprises publient (Ashby, Greenhouse, Lever, Workable, SmartRecruiters, Recruitee, Teamtailor, Welcome Kit, Workday), sans passer par l’IA ni dépenser ton accès à Claude.
       Il garde celles qui ressemblent à ce que tu cherches : le type de poste et tes lieux. La veille s’en sert aussi à chaque passage.</p>
     <div class="row watch-actions"><button class="btn primary small" type="button" id="watch-run" ${w.suivies.length ? "" : "disabled"}>Lire les offres maintenant</button>
       <span class="hint">${esc(when)}</span></div>
@@ -227,8 +230,10 @@ function renderWatch() {
       <label class="field"><span class="field-label">Nom (facultatif)</span><input id="watch-name" maxlength="80"></label>
       <button class="btn small" type="submit">Suivre</button>
     </form>
-    <p class="hint">Adresses reconnues : jobs.ashbyhq.com/…, boards.greenhouse.io/… (ou job-boards), jobs.lever.co/…, apply.workable.com/…, careers.smartrecruiters.com/…</p>
+    <p class="hint">Adresses reconnues : jobs.ashbyhq.com/…, boards.greenhouse.io/… (ou job-boards), jobs.lever.co/…, apply.workable.com/…, careers.smartrecruiters.com/…, &lt;entreprise&gt;.recruitee.com, &lt;entreprise&gt;.teamtailor.com, welcomekit.co/…, &lt;entreprise&gt;.wd1.myworkdayjobs.com/…</p>
     ${ignored.length ? `<details><summary>Offres ignorées (${ignored.length})</summary><ul class="list watch-list">${ignored.map((f) => offerRow(f,
+      `<button class="btn ghost small" type="button" data-watch-restore="${esc(f.url)}">Remettre</button>`)).join("")}</ul></details>` : ""}
+    ${dropped.length ? `<details><summary>Écartées par la veille (${dropped.length})</summary><ul class="list watch-list">${dropped.map((f) => offerRow(f,
       `<button class="btn ghost small" type="button" data-watch-restore="${esc(f.url)}">Remettre</button>`)).join("")}</ul></details>` : ""}`;
 }
 

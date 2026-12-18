@@ -59,8 +59,10 @@ def pending_alerts(items: list[dict], seen: dict, online: dict, found: dict | No
             name = it["org"].split("(")[0].strip() if it else p.stem
             out.append((f"{folder}:{p.stem}:{int(p.stat().st_mtime)}", "normal", f"Filon · {label} : {name}",
                         it["title"] if it else ""))
+    from entreprises import norm_url
+    followed = {norm_url(it["url"]) for it in items if it.get("url")}
     for url, f in (found or {}).items():
-        if f.get("etat") == "nouvelle":
+        if f.get("etat") == "nouvelle" and norm_url(url) not in followed:   # already in offres.csv: nothing new
             out.append((f"entreprise:{url}", "normal", f"Filon · offre repérée chez {f.get('entreprise', '')}",
                         f"{f.get('titre', '')}\n{f.get('lieu') or 'lieu non indiqué'} · à regarder dans Veille, « Entreprises suivies »"))
     return [a for a in out if a[0] not in seen]

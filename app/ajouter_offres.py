@@ -169,7 +169,21 @@ def add(data, essai: bool = False) -> dict:
             nxt += 1
         if result["ajoutees"] and not essai:
             write_offres(header, rows)
+            _mark_found()
     return result
+
+
+def _mark_found() -> None:
+    """The offers just added that entreprises.py had found become « ajoutee » there: never notified again
+    (what `entreprises.py --synchro` does). Called under the lock; a failure here never undoes the adding."""
+    try:
+        import entreprises
+        from affinite import write_json
+        data = entreprises.load()
+        if entreprises.mark_added(data):
+            write_json(entreprises.ENTREPRISES, data)
+    except Exception as e:                      # noqa: BLE001 - offres.csv is written, that is what matters
+        print(f"! entreprises.json non mis à jour : {e}", file=sys.stderr)
 
 
 def update(offer_id: str, changes: list[str], essai: bool = False) -> list[str]:

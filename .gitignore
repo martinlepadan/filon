@@ -13,6 +13,12 @@
 !/veille/
 !/.github/
 
+# .claude/ : seulement les permissions du projet et le garde-fou (pas tes réglages locaux ni dossiers-proteges.txt)
+!/.claude/
+/.claude/*
+!/.claude/settings.json
+!/.claude/hooks/
+
 # docs/ : seulement les captures, prises sur la démo (app/demo.py), jamais sur tes vraies données
 !/docs/
 /docs/*

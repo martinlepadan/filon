@@ -5,7 +5,8 @@
    - Le favori « + Filon » : sur une page d'annonce, il ouvre Filon avec le formulaire d'ajout
      déjà rempli (données structurées JobPosting de la page) et le texte de l'annonce.
      Les données passent dans l'adresse (#capture=…), jamais par le réseau : rien n'est ajouté
-     sans que tu cliques sur « Ajouter ».
+     sans que tu cliques sur « Ajouter ». Si la fenêtre de Filon est ouverte, ajout.html lui passe
+     l'annonce (par le serveur local) et l'onglet se ferme ; sinon Filon s'ouvre dans le navigateur.
    - Le texte de l'annonce, gardé dans annonces/<id>.txt : lisible même si l'annonce disparaît,
      et la veille s'en sert pour écrire la fiche des offres ajoutées dans l'app.
    - Les entreprises suivies : leurs offres lues par les API publiques des sites carrière
@@ -20,7 +21,7 @@ function bookmarkletCode() {
     + `x:(document.querySelector("main,article,[role=main]")||document.body).innerText.slice(0,30000),`
     + `j:[...document.querySelectorAll('script[type="application/ld+json"]')].map((e)=>e.textContent).join("\\n").slice(0,60000),`
     + `o:m('meta[property="og:title"]')};`
-    + `window.open("${location.origin}/#capture="+encodeURIComponent(JSON.stringify(d)),"filon")})()`;
+    + `window.open("${location.origin}/ajout.html#capture="+encodeURIComponent(JSON.stringify(d)),"filon")})()`;
   return `javascript:${encodeURIComponent(js)}`;
 }
 
@@ -77,13 +78,23 @@ const normUrl = (u) => String(u || "").split(/[?#]/)[0].replace(/\/+$/, "").toLo
 /** #capture=… in the address: open the add form, filled. Also when Filon is already open in that tab. */
 function checkCapture() {
   if (!location.hash.startsWith("#capture=")) return false;
-  let d = null;
-  try { d = JSON.parse(decodeURIComponent(location.hash.slice(9))); } catch { /* broken link */ }
+  let raw = "";
+  try { raw = decodeURIComponent(location.hash.slice(9)); } catch { /* broken link */ }
   history.replaceState(null, "", location.pathname + (state.view && state.view !== "board" ? `#${state.view}` : ""));
-  if (!d || typeof d !== "object" || !state.data?.reglages?.configure_le) return true;
-  openOfferDialog(captureFields(d), "capture");
+  showCapture(raw);
   return true;
 }
+
+/** What the bookmark collected (a JSON string) -> the add form, filled. Also called by Filon's window,
+    when the bookmark sends the ad to it (ajout.html). */
+function showCapture(raw) {
+  let d = null;
+  try { d = JSON.parse(raw); } catch { /* broken */ }
+  if (!d || typeof d !== "object") return;
+  if (!state.data?.reglages?.configure_le) { toast("Fais d’abord la configuration de Filon"); return; }
+  openOfferDialog(captureFields(d), "capture");
+}
+window.filonCapture = showCapture;
 
 /** Fill the add form (from a capture, or from an offer found at a followed company). */
 function fillOfferForm(fields, origin) {

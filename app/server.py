@@ -969,6 +969,8 @@ def safe_path(folder: Path, item_id: str) -> Path:
     return folder / f"{item_id}.md"
 
 
+# Filon's window (fenetre.py) puts here what shows an ad sent by the « + Filon » bookmark; None without it
+WINDOW_CAPTURE = None
 MAX_BODY = 2_000_000            # a JSON request; the CV file has its own limit (cv.MAX_BYTES)
 MAX_TEXT = 200_000              # a draft, the profile, a CV text, an ad
 
@@ -1181,6 +1183,12 @@ class Handler(BaseHTTPRequestHandler):
             body = self.read_body()
         except (ValueError, json.JSONDecodeError, UnicodeDecodeError):
             return self.send_json({"error": "JSON invalide"}, 400)
+        if path == "/api/vers-fenetre":   # the bookmark's ad, to the open window (nothing is written)
+            raw = body.get("capture")
+            if not isinstance(raw, str) or len(raw) > MAX_BODY:
+                return self.send_json({"error": "capture invalide"}, 400)
+            shown = WINDOW_CAPTURE is not None and bool(WINDOW_CAPTURE(raw))
+            return self.send_json({"fenetre": shown})
         if path == "/api/verifier":       # slow (network): outside the data lock
             return self.post_verifier()
         if path == "/api/entreprises/verifier":

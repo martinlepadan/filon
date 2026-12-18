@@ -165,11 +165,26 @@ class Filon(Adw.Application):
         except OSError as e:   # port taken by something that is not Filon
             return self.fail(f"Le port {server.PORT} est occupé ({e.strerror}). Ferme l'autre programme ou change VEILLE_PORT.")
         self.build_window()
+        if self.srv:                     # the « + Filon » bookmark sends its ad here rather than to a browser tab
+            server.WINDOW_CAPTURE = self.capture_from_browser
         self.view.load_uri(BASE + (f"/?fiche={self.fiche}" if self.fiche else "/"))
         self.fiche = None
         self.window.present()
         if self.selftest:
             GLib.timeout_add(25000, self.selftest_timeout)
+
+    def capture_from_browser(self, raw: str) -> bool:
+        """Called from a server thread: the ad goes to the page, in the GTK thread, and the window comes up."""
+        if not self.view or self.closing:
+            return False
+        GLib.idle_add(self.show_capture, raw)
+        return True
+
+    def show_capture(self, raw: str) -> bool:
+        if self.view:
+            self.view.evaluate_javascript(f"window.filonCapture && window.filonCapture({json.dumps(raw)})", -1)
+            self.window.present()
+        return False
 
     def fail(self, message: str):
         print(message, file=sys.stderr)
@@ -441,6 +456,7 @@ class Filon(Adw.Application):
             save_prefs(prefs)
 
     def do_shutdown(self):
+        server.WINDOW_CAPTURE = None
         if self.srv:
             self.srv.shutdown()
             self.srv.server_close()

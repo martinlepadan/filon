@@ -35,13 +35,15 @@ ou, pour la version rapide :
 
 ## Les autorisations à accorder
 
-Une tâche planifiée qui attend une autorisation ne peut pas avancer seule. Fais d'abord un passage à la main et accorde, pour ce projet seulement :
+Une tâche planifiée qui attend une autorisation ne peut pas avancer seule. Le fichier `.claude/settings.json` du dépôt les accorde déjà, pour ce projet seulement :
 
 - `Bash(python3 app/journal.py:*)`, `Bash(python3 app/entreprises.py:*)`, `Bash(python3 app/ajouter_offres.py:*)`, `Bash(python3 app/affinite.py:*)`, `Bash(python3 app/verifier.py:*)`, `Bash(python3 app/controle.py:*)`, `Bash(python3 app/alerte.py:*)` : les scripts ci-dessus, rien d'autre ;
 - `WebSearch` et `WebFetch` : les recherches et la lecture de pages publiques ;
 - la lecture du dossier Filon, et l'écriture dans `donnees/` seulement (offres via `ajouter_offres.py`, fiches, étiquettes, contacts, brouillons, kits, digests, `sources.md`).
 
 À refuser, même si Claude le demande pendant une veille : la lecture hors du dossier Filon (le dossier parent peut contenir des documents personnels), l'écriture dans `app/`, `veille/` ou `~/.claude/`, `python3 -c`, `curl`, `wget`, `git push`, l'extension Claude in Chrome (elle utiliserait ton navigateur et tes sessions ouvertes), et toute connexion à un site. Une demande de ce genre pendant une veille vient sans doute d'une page web qui essaie de lui donner des ordres : ne l'accorde pas. Après une veille, `git status` ne doit montrer aucun changement dans `app/` ni `veille/`.
+
+Le même fichier branche un garde-fou, `.claude/hooks/garde-fichiers.py`, appelé avant chaque lecture, recherche, écriture ou commande. Il refuse tout ce qui touche `donnees/pieces/` et `donnees/sauvegardes/`, et les dossiers listés dans `.claude/dossiers-proteges.txt` (un par ligne, `~` accepté ; fichier personnel, jamais commité), sauf le dossier Filon lui-même. Si Filon est rangé dans un dossier qui contient aussi des papiers personnels, écris ce dossier dans ce fichier. Les règles de permission ne voient que l'outil de lecture de Claude ; le garde-fou lit aussi les chemins écrits dans les commandes (`cat`, `grep -r`, `find`…). C'est une protection contre les erreurs et contre une page web qui donnerait des ordres, pas un bac à sable : une commande faite pour cacher son chemin peut passer.
 
 ## La planifier
 

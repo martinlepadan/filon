@@ -128,6 +128,17 @@ class Api(unittest.TestCase):
         self.assertEqual(self.suivi()["skills"], {"Python": "ok"})
         self.assertEqual(call("/api/reglages", {"reglages": {"periode": {"debut": "avril"}}})[0], 400)
 
+    def test_bookmark_ad_goes_to_the_open_window(self):
+        self.assertEqual(call("/api/vers-fenetre", {"capture": '{"u": "https://x"}'}), (200, {"fenetre": False}))   # no window
+        got = []
+        server.WINDOW_CAPTURE = lambda raw: got.append(raw) or True
+        try:
+            self.assertEqual(call("/api/vers-fenetre", {"capture": '{"u": "https://x"}'}), (200, {"fenetre": True}))
+            self.assertEqual(call("/api/vers-fenetre", {"capture": 3})[0], 400)
+        finally:
+            server.WINDOW_CAPTURE = None
+        self.assertEqual(got, ['{"u": "https://x"}'])
+
     def test_profile_is_kept_unless_asked(self):
         (DATA / "profil.md").write_text("Mon profil", encoding="utf-8")
         call("/api/reglages", {"reglages": aide.REGLAGES})

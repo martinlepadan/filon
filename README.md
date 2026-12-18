@@ -32,7 +32,7 @@ Filon aide à chercher un stage sans s'y noyer. C'est une petite application loc
 - **Entretiens.** Une banque de questions réunit celles qu'on t'a vraiment posées, celles que prévoient les préparations, des classiques et les tiennes. Tu t'entraînes une question à la fois, deux minutes chrono, puis tu notes si elle est prête. La préparation suivante reprend celles à retravailler.
 - **Ce qui obtient des réponses.** Les statistiques comparent les réponses reçues selon la note de la veille, l'affinité du tri, le type de structure et le site de l'annonce, avec le délai de réponse médian. Tu vois si la note prédit vraiment quelque chose.
 - **Comparer** deux ou trois offres côte à côte. Filon indique aussi **le reste après loyer**, si tu as indiqué tes loyers, et repère **les doublons** (la même offre publiée sur deux sites) et **les offres republiées** ou en ligne depuis plus de deux mois, parfois déjà pourvues.
-- **Ajouter une offre depuis ton navigateur.** Le favori « + Filon » (dans « Ajouter une offre ») remplit le formulaire depuis la page de l'annonce et garde son texte. Le texte reste lisible si l'annonce est retirée, et la veille s'en sert pour écrire la fiche.
+- **Ajouter une offre depuis ton navigateur.** Le favori « + Filon » (dans « Ajouter une offre ») remplit le formulaire depuis la page de l'annonce et garde son texte. Si la fenêtre de Filon est ouverte, le formulaire s'y ouvre et l'onglet se ferme ; sinon Filon s'ouvre dans le navigateur. Recrée le favori pour en profiter : l'ancien ouvre toujours le navigateur. Le texte reste lisible si l'annonce est retirée, et la veille s'en sert pour écrire la fiche.
 - **Suivre des entreprises sans IA.** Pour une entreprise qui publie ses offres sur Ashby, Greenhouse, Lever, Workable, SmartRecruiters, Recruitee, Teamtailor, Welcome Kit ou Workday, Filon lit directement leur liste et garde celles qui te correspondent. Ça ne consomme rien de ton accès à Claude.
 - **Vérifier que les annonces sont en ligne**, grâce aux API publiques des sites carrière Ashby, Greenhouse, Lever et Workday.
 - **Notifications de bureau** pour une offre notée 4 ou 5, une date limite proche, un kit prêt ou une offre repérée chez une entreprise suivie. Le bouton « Ouvrir » mène à la fiche.
@@ -98,6 +98,8 @@ La démo n'écrit que dans un dossier vide : elle ne touche jamais à tes donné
 La veille trouve les offres, écrit les fiches et prépare les brouillons et les kits. Ce sont des tâches planifiées de [Claude Code](https://claude.com/claude-code) qui suivent `veille/veille-complete.md` et `veille/veille-express.md`. La marche à suivre est dans [`veille/LISEZMOI.md`](veille/LISEZMOI.md). La veille utilise ton propre accès à Claude.
 
 La veille n'écrit jamais `offres.csv` elle-même : elle passe par `python3 app/ajouter_offres.py <offres.json>`, qui écarte les offres déjà présentes et attend que l'app ait fini d'écrire (les deux partagent un verrou). Pour une page carrière qui ne s'affiche qu'en JavaScript, `python3 app/entreprises.py --detecter <adresse>` retrouve le site d'offres qu'elle utilise.
+
+Les autorisations de la veille sont dans `.claude/settings.json` : ses propres scripts, la recherche web, et l'écriture dans `donnees/` seulement. Un garde-fou (`.claude/hooks/garde-fichiers.py`) refuse toute commande qui touche aux pièces, aux sauvegardes, ou aux dossiers que tu listes dans `.claude/dossiers-proteges.txt`.
 
 Sans veille, Filon reste utile comme tableau de suivi : le bouton « Ajouter une offre » sert à les saisir à la main.
 

@@ -114,7 +114,7 @@ test("bookmarkletCode : un javascript: qui se compile et revient sur ce Filon", 
   assert.match(code, /^javascript:/);
   const js = decodeURIComponent(code.slice("javascript:".length));
   assert.doesNotThrow(() => new vm.Script(js));   // compiled only, never run
-  assert.match(js, /http:\/\/localhost:8787\/#capture=/);
+  assert.match(js, /http:\/\/localhost:8787\/ajout\.html#capture=/);
 });
 
 test("neededQuestions et questionMessage : durée trop longue, paie inconnue", () => {

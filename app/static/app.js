@@ -7,7 +7,7 @@
 /** Each step is a hall of the catalogue: its letter prefixes the code of every card in it (A1, A2…). */
 const COLUMNS = [
   { id: "nouveau", hall: "A", title: "Nouveau", desc: "Ajouté par la veille" },
-  { id: "a_faire", hall: "B", title: "À faire", desc: "Postuler ou écrire" },
+  { id: "a_faire", hall: "B", title: "Cette semaine", desc: "Cinq fiches au plus : les candidatures ou messages de la semaine" },
   { id: "envoye", hall: "C", title: "Envoyé", desc: "En attente de réponse" },
   { id: "relance", hall: "D", title: "Relancé", desc: "Deuxième message parti" },
   { id: "discussion", hall: "E", title: "En discussion", desc: "Réponse, entretien" },
@@ -17,6 +17,12 @@ const COLUMN_BY_ID = Object.fromEntries(COLUMNS.map((c) => [c.id, c]));
 const FOLLOW_UP_DAYS = 10;
 /** After « Fait » on an action while waiting for an answer, the next point comes this many days later. */
 const NEXT_STEP_DAYS = 7;
+/** « Cette semaine » holds this many cards at most: more is said, not refused. */
+const WEEK_MAX = 5;
+/** A kept offer that waited this long in the Sélection, with nothing planned, is offered to the sweep. */
+const STALE_DAYS = 21;
+/** The Sélection shows its first offers, the others are folded, grouped by structure. */
+const SELECTION_TOP = 6;
 const VIEWS = ["board", "entretiens", "digests", "stats", "profil", "setup"];
 const VIEW_TITLES = { board: "Candidatures", entretiens: "Entretiens", digests: "Veille", stats: "Statistiques", profil: "Profil", setup: "Configuration" };
 
@@ -33,9 +39,10 @@ const state = {
   pay: "all",          // "all", "ok" (at least the threshold), "inconnue"
   query: "",
   showClosed: false,
+  showContacts: false, // contacts not written to yet: off the board, counted, unless asked for
   layout: ["table", "orgs"].includes(localStorage.getItem("filon-layout")) ? localStorage.getItem("filon-layout") : "kanban",
   ...savedSort(),
-  foldedGroups: new Set(["reserve"]),
+  foldedGroups: new Set(["reserve", "sel-more"]),
   openId: null,
   view: "board",
   digest: null,
@@ -342,6 +349,19 @@ function isKept(item) {
   if (typeof keptAtTri === "function") return !!keptAtTri(item);     // tri.js says it when it can
   return item.status === "nouveau" && item.kind === "offre" && ["oui", "coeur"].includes(state.data.gouts?.swipes?.[item.id]?.choice);
 }
+/** A contact not written to yet: it waits off the board, counted, until asked for (or the Contacts filter). */
+const isWaitingContact = (i) => i.kind === "contact" && i.status === "nouveau";
+const onBoard = (i) => state.showContacts || state.kind === "contact" || !isWaitingContact(i);
+/** Why a kept offer looks over: its posting is gone, its deadline passed, or it waited 3 weeks with
+    nothing planned. null when it is still worth keeping. */
+function staleReason(item) {
+  if (!isKept(item)) return null;
+  if (typeof isGone === "function" && isGone(item)) return "annonce retirée";
+  if (item.deadline && item.deadline < todayISO()) return "date limite passée";
+  const since = (state.data.gouts?.swipes?.[item.id]?.date || "").slice(0, 10);
+  if (since && daysBetween(since, todayISO()) >= STALE_DAYS && !entry(item.id).nextAction?.date) return "gardée depuis 3 semaines sans suite";
+  return null;
+}
 function columnItems(colId, visible) {
   const list = visible.filter((i) => i.status === colId).sort(compare);
   if (grouped(colId)) list.sort((a, b) => tier(a) - tier(b) || compare(a, b));
@@ -355,7 +375,7 @@ function tableItems() {
 function visibleOrder() {
   if (state.layout === "table") return tableItems();
   if (state.layout === "orgs") return orgGroups().flatMap((g) => g.list);
-  const visible = items().filter(matches);
+  const visible = items().filter((i) => matches(i) && onBoard(i));
   return COLUMNS.flatMap((c) => (c.id === "clos" && !state.showClosed ? [] : columnItems(c.id, visible)));
 }
 
@@ -440,13 +460,140 @@ function groupsHTML(colItems) {
     return list.length ? groupHTML(g.id, g.title, g.hint, list) : "";
   }).join("");
 }
-/** Nouveau: the offers kept at the sort first, then those not sorted yet (in groups when long). */
+/** Nouveau: what the sort has not seen yet, then the Sélection (the offers kept at the sort). */
 function nouveauHTML(colItems) {
-  const kept = colItems.filter(isKept), rest = colItems.filter((i) => !isKept(i));
+  const kept = colItems.filter(isKept).sort((a, b) => isLoved(b) - isLoved(a));   // stable: the sort above stays inside
+  const rest = colItems.filter((i) => !isKept(i));
   const long = grouped("nouveau") && rest.length > 6;
-  if (!kept.length) return long ? groupsHTML(rest) : rest.map(cardHTML).join("");
-  return groupHTML("kept", "Gardées au tri", "Offres gardées au tri, pas encore passées en « À faire »", kept)
-    + (!rest.length ? "" : long ? groupsHTML(rest) : groupHTML("untriaged", "Pas encore triées", "Offres que le tri n’a pas encore vues", rest));
+  const toSort = !rest.length ? ""
+    : !kept.length ? (long ? groupsHTML(rest) : rest.map(cardHTML).join(""))
+    : long ? groupsHTML(rest) : groupHTML("untriaged", "À trier", "Offres que le tri n’a pas encore vues", rest);
+  return toSort + selectionHTML(kept);
+}
+
+/** One line of the Sélection: title and note, then structure, place and pay. Held and dropped like a card. */
+function miniHTML(item, { withOrg = true } = {}) {
+  const code = state.codes[item.id];
+  const compared = typeof compareHas === "function" && compareHas(item.id);
+  const facts = [withOrg ? esc(orgShort(item)) : "", esc(placeShort(item)), item.payMin == null ? "" : esc(item.pay)].filter(Boolean);
+  return `
+    <article class="card mini ${isLoved(item) ? "loved" : ""} ${state.openId === item.id ? "current" : ""}" data-id="${item.id}">
+      <div class="mini-line">
+        ${code ? `<span class="card-code" aria-hidden="true">${code}</span>` : ""}
+        <h3 class="card-title"><button class="card-open" type="button" aria-expanded="${state.openId === item.id}">${esc(typo(item.title))}</button>${isLoved(item) ? '<span class="visually-hidden">, coup de cœur</span>' : ""}</h3>
+        ${scoreHTML(item)}
+      </div>
+      <div class="mini-meta">
+        <span class="mini-facts">${facts.join(SEP)}${onlineHTML(item)}</span>
+        <button class="mini-compare" type="button" data-compare="${item.id}" aria-pressed="${compared}" title="Comparer cette offre à deux autres au plus">${compared ? "comparée" : "comparer"}</button>
+      </div>
+    </article>`;
+}
+
+/** The Sélection: the offers kept at the sort, loved ones first, then by note. The first ones are shown,
+    the others folded and grouped by structure; above them, the sweep of those that look over. */
+function selectionHTML(kept) {
+  if (!kept.length) return "";
+  const top = kept.slice(0, SELECTION_TOP), more = kept.slice(SELECTION_TOP);
+  const stale = kept.filter(staleReason);
+  const byOrg = new Map();
+  more.forEach((i) => { const k = orgShort(i); byOrg.set(k, [...(byOrg.get(k) || []), i]); });
+  const open = !state.foldedGroups.has("sel-more") || more.some((i) => i.id === state.openId);
+  return `
+    <section class="selection" aria-labelledby="sel-title">
+      <h3 class="sel-title" id="sel-title" tabindex="-1">Sélection <span class="group-count">${kept.length}</span></h3>
+      ${stale.length ? sweepHTML(stale) : ""}
+      <div class="group-body">${top.map((i) => miniHTML(i)).join("")}</div>
+      ${more.length ? `<details class="group sel-more" data-group="sel-more" ${open ? "open" : ""}>
+        <summary class="group-head"><span>${more.length} autres, par structure</span></summary>
+        <div class="group-body">${[...byOrg].map(([org, list]) => `<p class="sel-org">${esc(org)}${list.length > 1 ? ` <span>${list.length}</span>` : ""}</p>${list.map((i) => miniHTML(i, { withOrg: false })).join("")}`).join("")}</div>
+      </details>` : ""}
+    </section>`;
+}
+
+function sweepHTML(stale) {
+  const why = {};
+  stale.forEach((i) => { const r = staleReason(i); why[r] = (why[r] || 0) + 1; });
+  return `<div class="sweep" role="note">
+      <p>${plural(stale.length, "offre gardée semble passée", "offres gardées semblent passées")} (${Object.entries(why).map(([r, n]) => `${r} : ${n}`).join(", ")}).</p>
+      <details class="sweep-list"><summary>Lesquelles</summary><ul>${stale.map((i) => `<li><button class="linkish" type="button" data-open="${i.id}">${esc(orgShort(i))} : ${esc(typo(i.title))}</button></li>`).join("")}</ul></details>
+      <button class="btn small" type="button" data-sweep>${stale.length > 1 ? `Clore ces ${stale.length} offres` : "Clore cette offre"}</button>
+    </div>`;
+}
+
+/** « Cette semaine » empty: the first three of the Sélection, each one click away from it. */
+function weekEmptyHTML(visible, filtered) {
+  const picks = visible.filter((i) => isKept(i) && !staleReason(i))
+    .sort((a, b) => isLoved(b) - isLoved(a) || rank(a) - rank(b) || nextDate(a).localeCompare(nextDate(b))).slice(0, 3);
+  if (filtered || !picks.length) return `<div class="column-empty">${filtered ? "Aucun résultat" : `Glisse ici ce que tu fais cette semaine (${WEEK_MAX} au plus)`}</div>`;
+  return `<div class="week-empty">
+      <p>Rien de prévu cette semaine. Pour commencer, le haut de ta Sélection :</p>
+      <ul>${picks.map((i) => `<li><button class="linkish" type="button" data-open="${i.id}">${esc(orgShort(i))} : ${esc(typo(i.title))}</button>
+        <button class="btn small" type="button" data-week="${i.id}">Cette semaine</button></li>`).join("")}</ul>
+    </div>`;
+}
+
+/** Close at once the kept offers that look over; one undo puts them all back. */
+async function sweepSelection() {
+  await flushSaves();
+  const list = items().filter((i) => i.status === "nouveau" && staleReason(i));
+  if (!list.length) return;
+  const today = todayISO(), done = [];
+  for (const item of list) {
+    const why = staleReason(item);
+    const reason = why === "annonce retirée" ? "annonce retirée" : "écartée";
+    const before = { closeReason: entry(item.id).closeReason ?? null, nextAction: entry(item.id).nextAction ?? null };
+    try {
+      const e = await saveItem(item.id, { status: "clos", closeReason: reason, nextAction: null,
+        historyAdd: { date: today, text: `Clos : ${reason} (ménage de la Sélection : ${why})` } });
+      item.status = "clos";
+      done.push({ item, before, added: historyRef(e, (e.history || []).length - 1) });
+    } catch (err) {
+      toast(`Échec pour ${orgShort(item)} : ${err.message}`);
+      break;
+    }
+  }
+  rerender();
+  if (!done.length) return;
+  toast(`${plural(done.length, "offre close", "offres closes")}, la Sélection est à jour`, async () => {
+    for (const { item, before, added } of done) {
+      await saveItem(item.id, { status: "nouveau", closeReason: before.closeReason, nextAction: before.nextAction, historyRemove: added });
+      item.status = "nouveau";
+    }
+    rerender();
+  });
+}
+
+/** The line above the board: how many cards at each step, each a way to them. */
+function renderOverview() {
+  const el = $("#overview");
+  if (!el) return;
+  const all = items();
+  const week = all.filter((i) => i.status === "a_faire").length;
+  const parts = [
+    { act: "tri", n: all.filter((i) => i.kind === "offre" && i.status === "nouveau" && !isKept(i)).length, label: "à trier", hint: "Ouvrir le tri" },
+    { act: "sel", n: all.filter(isKept).length, label: "en sélection", hint: "Aller à la Sélection" },
+    { act: "week", n: `${week}/${WEEK_MAX}`, label: "cette semaine", hint: "Aller à « Cette semaine »", over: week > WEEK_MAX },
+    { act: "going", n: all.filter((i) => ["envoye", "relance", "discussion"].includes(i.status)).length, label: "en cours", hint: "Envoyées, relancées, en discussion" },
+    { act: "contacts", n: all.filter(isWaitingContact).length, label: "contacts à écrire", hint: state.showContacts ? "Ranger les contacts" : "Montrer les contacts", pressed: state.showContacts },
+    { act: "closed", n: all.filter((i) => i.status === "clos").length, label: "closes", hint: state.showClosed ? "Replier les fiches closes" : "Montrer les fiches closes", pressed: state.showClosed },
+  ];
+  const html = `<ul class="overview-list">${parts.map((p) => `<li><button class="ov ${p.over ? "is-over" : ""}" type="button" data-ov="${p.act}" title="${esc(p.hint)}"${p.pressed != null ? ` aria-pressed="${p.pressed}"` : ""}><strong>${p.n}</strong> ${p.label}</button></li>`).join("")}</ul>`;
+  if (el.innerHTML !== html) el.innerHTML = html;
+}
+
+/** A click on the overview: to the part of the board it counts (in columns), or the tri. */
+function overviewGo(act) {
+  if (act === "tri") { if (typeof openTri === "function") openTri(); return; }
+  if (act === "contacts") state.showContacts = !state.showContacts;
+  if (act === "closed") { state.showClosed = !state.showClosed; $("#show-closed").checked = state.showClosed; }
+  if (state.layout !== "kanban") setLayout("kanban"); else renderBoard();
+  const target = act === "sel" ? $("#sel-title")
+    : $(`#board .column[data-col="${{ week: "a_faire", going: "envoye", contacts: "nouveau", closed: "clos" }[act] || "nouveau"}"]`);
+  if (!target || (act === "closed" && !state.showClosed) || (act === "contacts" && !state.showContacts)) return;
+  target.scrollIntoView({ block: act === "sel" ? "start" : "nearest", inline: "nearest" });
+  if (act === "contacts") target.querySelector(".column-hidden-note button, .card .card-open")?.focus({ preventScroll: true });
+  else target.focus({ preventScroll: true });
 }
 
 /** The table codes follow the order of each column over every card, filters left aside, in every
@@ -485,6 +632,7 @@ function renderBoard() {
   $("#table").hidden = !table;
   $("#orgs").hidden = !orgs;
   renderVeilleBanner();
+  renderOverview();
   if (table) renderTable();
   else if (orgs) renderOrgs();
   else renderColumns();
@@ -514,30 +662,42 @@ function renderSearchNote() {
 
 function renderColumns() {
   const board = $("#board");
-  const visible = items().filter(matches);
+  const all = items().filter(matches);
+  const visible = all.filter(onBoard);
+  const waiting = all.filter((i) => !onBoard(i)).length;     // contacts kept off the board
   const filtered = isFiltered();
   board.classList.toggle("closed-folded", !state.showClosed);
   board.innerHTML = COLUMNS.map((col) => {
     const colItems = columnItems(col.id, visible);
     const fold = col.id === "clos" && !state.showClosed;
+    const week = col.id === "a_faire";
     let body;
     if (fold) {
       body = colItems.length
         ? `<p class="column-hidden-note">${plural(colItems.length, "fiche masquée", "fiches masquées")}. <button type="button" data-show-closed>Afficher</button></p>`
         : `<div class="column-empty">${filtered ? "Aucun résultat" : "Glisse une carte ici pour la clore"}</div>`;
     } else if (!colItems.length) {
-      body = `<div class="column-empty">${filtered ? "Aucun résultat" : col.id === "nouveau" ? "Rien de neuf pour l’instant" : "Glisse une carte ici"}</div>`;
+      body = week ? weekEmptyHTML(visible, filtered)
+        : `<div class="column-empty">${filtered ? "Aucun résultat" : col.id === "nouveau" ? "Rien de neuf pour l’instant" : "Glisse une carte ici"}</div>`;
     } else if (col.id === "nouveau") {
       body = nouveauHTML(colItems);
     } else {
-      body = colItems.map(cardHTML).join("");
+      body = (week && colItems.length > WEEK_MAX
+        ? `<p class="week-over">${colItems.length} fiches pour ${WEEK_MAX} places : renvoie les moins pressées dans « Nouveau ».</p>` : "")
+        + colItems.map(cardHTML).join("");
     }
+    if (col.id === "nouveau" && (waiting || state.showContacts)) {
+      body += state.showContacts
+        ? `<p class="column-hidden-note">Contacts à écrire affichés. <button type="button" data-show-contacts>Les ranger</button></p>`
+        : `<p class="column-hidden-note">${plural(waiting, "contact à écrire rangé", "contacts à écrire rangés")} à part. <button type="button" data-show-contacts>Afficher</button></p>`;
+    }
+    const count = week ? `${colItems.length}/${WEEK_MAX}` : colItems.length;
     return `
-      <section class="column" data-col="${col.id}" aria-labelledby="col-${col.id}">
+      <section class="column" data-col="${col.id}" aria-labelledby="col-${col.id}" tabindex="-1">
         <header class="column-head" title="${esc(col.desc)}">
           <span class="hall" aria-hidden="true">${col.hall}</span>
           <h2 class="column-title" id="col-${col.id}">${col.title}</h2>
-          <span class="column-count">${colItems.length}<span class="visually-hidden"> ${colItems.length > 1 ? "fiches" : "fiche"}</span></span>
+          <span class="column-count ${week && colItems.length > WEEK_MAX ? "is-over" : ""}">${count}<span class="visually-hidden"> ${week ? `fiches sur ${WEEK_MAX} places` : colItems.length > 1 ? "fiches" : "fiche"}</span></span>
         </header>
         <div class="column-body">${body}</div>
       </section>`;
@@ -850,6 +1010,9 @@ async function moveTo(id, status, { reason: knownReason } = {}) {
     note = `, à clore ${relative(patch.nextAction.date)} sans réponse`;
   } else if (status === "discussion") {
     historyText = "Réponse reçue";
+  } else if (status === "a_faire") {
+    const n = items().filter((i) => i.status === "a_faire").length + 1;
+    if (n > WEEK_MAX) note = ` : ${n} fiches pour ${WEEK_MAX} places, renvoies-en une dans « Nouveau »`;
   }
   patch.historyAdd = { date: today, text: historyText };
   const auto = autoRequest(item, status);
@@ -1688,7 +1851,7 @@ function renderStats() {
   const lead = [`Tu suis <strong>${plural(all.length, "fiche", "fiches")}</strong>${split}.`];
   lead.push(sent.length
     ? `<strong>${plural(sent.length, "envoi est parti", "envois sont partis")}</strong>${todo ? `, ${todo} ${todo > 1 ? "restent" : "reste"} à faire` : ""}.`
-    : `Rien n’est encore parti${todo ? ` : ${plural(todo, "fiche attend", "fiches attendent")} dans « À faire »` : ""}.`);
+    : `Rien n’est encore parti${todo ? ` : ${plural(todo, "fiche attend", "fiches attendent")} dans « Cette semaine »` : ""}.`);
   if (sent.length >= 3) lead.push(`Tu as eu ${plural(answered.length, "réponse", "réponses")}, soit <strong>${Math.round((answered.length / sent.length) * 100)} %</strong> des envois.`);
   else if (sent.length) lead.push("Le taux de réponse s’affichera à partir de trois envois.");
   lead.push(due.length ? `<strong class="is-late">${plural(due.length, "action est due", "actions sont dues")}</strong> aujourd’hui ou en retard.` : "Rien n’est en retard.");
@@ -2085,9 +2248,21 @@ function setupBoard() {
     $("#search").focus();
   });
 
+  $("#overview").addEventListener("click", (e) => { const b = e.target.closest("[data-ov]"); if (b) overviewGo(b.dataset.ov); });
   $("#board").addEventListener("click", (e) => {
     if (e.target.closest("[data-show-closed]")) { $("#show-closed").checked = true; state.showClosed = true; renderBoard(); return; }
-    if (e.target.closest("summary")) return;
+    if (e.target.closest("[data-show-contacts]")) {
+      state.showContacts = !state.showContacts;
+      renderBoard();
+      $("#board [data-show-contacts]")?.focus();
+      return;
+    }
+    if (e.target.closest("[data-sweep]")) { sweepSelection(); return; }
+    const week = e.target.closest("[data-week]");
+    if (week) { moveTo(week.dataset.week, "a_faire"); return; }
+    const open = e.target.closest("[data-open]");
+    if (open) { openPanel(open.dataset.open); return; }
+    if (e.target.closest("[data-compare], summary, .sweep")) return;     // compare: the page-wide handler (outils.js)
     const card = e.target.closest(".card");
     if (card) openPanel(card.dataset.id);
   });

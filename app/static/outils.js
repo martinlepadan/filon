@@ -83,6 +83,10 @@ function toggleCompare(id) {
   }
   saveCompare();
   if (state.openId) renderPanel();
+  if (state.view === "board") {              // the Sélection's « comparer » buttons say it too
+    renderBoard();
+    $(`#board [data-compare="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
+  }
 }
 function renderCompareTray() {
   const tray = $("#compare-tray");
@@ -90,7 +94,7 @@ function renderCompareTray() {
   tray.hidden = !list.length;
   if (!list.length) return;
   tray.innerHTML = `<span class="compare-names">${list.map((i) => `<span>${esc(orgShort(i))}</span>`).join("")}</span>
-    <button class="btn small primary" type="button" data-compare-open ${list.length < 2 ? "disabled title=\"Ajoute une deuxième offre depuis sa fiche\"" : ""}>Comparer ${list.length}</button>
+    <button class="btn small primary" type="button" data-compare-open ${list.length < 2 ? "disabled title=\"Ajoute une deuxième offre, depuis la Sélection ou sa fiche\"" : ""}>Comparer ${list.length}</button>
     <button class="btn small ghost" type="button" data-compare-clear>Vider</button>`;
 }
 function openCompare() {
@@ -354,7 +358,7 @@ function setupOutils() {
     if (!t) return;
     if (t.dataset.compare) toggleCompare(t.dataset.compare);
     else if (t.hasAttribute("data-compare-open")) openCompare();
-    else if (t.hasAttribute("data-compare-clear")) { compareIds = []; saveCompare(); if (state.openId) renderPanel(); }
+    else if (t.hasAttribute("data-compare-clear")) { compareIds = []; saveCompare(); if (state.openId) renderPanel(); if (state.view === "board") renderBoard(); }
     else if (t.hasAttribute("data-add-offer")) openOfferDialog();
   });
   $("#compare-body").addEventListener("click", (e) => {

@@ -141,3 +141,32 @@ test("restOf : rémunération moins le loyer de la ville, rien sans loyer ou san
   assert.equal(restOf(offer("o-1", { ville: "Paris" })), null);
   assert.equal(restOf({ id: "c-1", kind: "contact", ville: "Paris", payMin: 1200 }), null);
 });
+
+test("Sélection : une offre gardée semble passée si l'annonce est retirée, la date passée ou 3 semaines sans suite", () => {
+  const staleReason = fn("staleReason");
+  t.state.data.gouts = { swipes: {
+    "o-1": { choice: "oui", date: "2026-12-15" }, "o-2": { choice: "oui", date: "2026-12-15" },
+    "o-3": { choice: "coeur", date: "2026-11-20" }, "o-4": { choice: "oui", date: "2026-11-20" }, "o-5": { choice: "non", date: "2026-11-01" } } };
+  t.state.data.suivi.items["o-4"] = { nextAction: { date: "2026-12-22", label: "Écrire" } };
+  t.state.data.online = { offres: { "o-2": { etat: "retiree" } } };
+  assert.equal(staleReason(offer("o-1")), null);                                       // kept 3 days ago
+  assert.equal(staleReason(offer("o-1", { deadline: "2026-12-17" })), "date limite passée");
+  assert.equal(staleReason(offer("o-2")), "annonce retirée");
+  assert.equal(staleReason(offer("o-3")), "gardée depuis 3 semaines sans suite");
+  assert.equal(staleReason(offer("o-4")), null);                                       // something planned
+  assert.equal(staleReason(offer("o-5")), null);                                       // not kept
+  assert.equal(staleReason(offer("o-3", { status: "a_faire" })), null);                // already this week
+});
+
+test("contacts à écrire : hors du tableau, sauf affichés ou filtre Contacts", () => {
+  const onBoard = fn("onBoard");
+  const c = { id: "c-1", kind: "contact", status: "nouveau" }, sent = { id: "c-2", kind: "contact", status: "envoye" };
+  assert.equal(onBoard(c), false);
+  assert.equal(onBoard(sent), true);
+  assert.equal(onBoard(offer("o-1")), true);
+  t.state.showContacts = true;
+  assert.equal(onBoard(c), true);
+  t.state.showContacts = false;
+  t.state.kind = "contact";
+  assert.equal(onBoard(c), true);
+});

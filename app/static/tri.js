@@ -217,7 +217,7 @@ function renderTri() {
       <div class="tri-empty">
         <p class="tri-empty-title">Tout est trié.</p>
         <p>Les offres gardées restent dans « Nouveau », marquées « gardée », et les écartées sont rangées dans « Clos ».
-          ${keptThisTime().length ? "Passe en « À faire » celles qui te décident : Filon demande alors le kit de candidature à la veille." : "La prochaine veille en apportera d’autres."}</p>
+          ${keptThisTime().length ? "Passe en « Cette semaine » celles qui te décident : Filon demande alors le kit de candidature à la veille." : "La prochaine veille en apportera d’autres."}</p>
         ${keptListHTML()}
         <button class="btn primary" type="button" id="tri-finish">Retour au tableau</button>
       </div>`;
@@ -244,7 +244,7 @@ function keptListHTML() {
   return `<ul class="tri-kept" aria-label="Gardées pendant ce tri">${kept.map((i) => `
     <li><span class="grow"><span class="linked-name">${esc(typo(i.title))}</span><br>
       <span class="linked-sub">${esc(orgShort(i))}, ${CHOICE_LABEL[swipes()[i.id].choice]}${i.status !== "nouveau" ? `, en « ${COLUMN_BY_ID[i.status].title} »` : ""}</span></span>
-      ${i.status === "nouveau" ? `<button class="btn small" type="button" data-tri-move="${i.id}">Passer en À faire</button>` : ""}</li>`).join("")}</ul>`;
+      ${i.status === "nouveau" ? `<button class="btn small" type="button" data-tri-move="${i.id}">Cette semaine</button>` : ""}</li>`).join("")}</ul>`;
 }
 
 /** What decides, ticked on the card on top before choosing: the same keys whatever the choice. */

@@ -345,6 +345,67 @@ body.is-dragging { user-select: none; }
 .group-count { margin-left: auto; font-weight: 400; color: var(--ink-2); }
 .group-body { display: flex; flex-direction: column; padding-top: 4px; }
 
+/* ---------- the line above the board: how many cards at each step ---------- */
+.overview { margin: -4px 0 14px; }
+.overview-list { display: flex; flex-wrap: wrap; margin: 0; padding: 0; list-style: none; border-block: 1px solid var(--rule-strong); }
+.overview-list li + li { border-left: 1px solid var(--rule-strong); }
+.ov {
+  display: flex; align-items: baseline; gap: 7px; min-height: 40px; padding: 6px 16px;
+  border: 0; background: none; color: var(--ink-2); font: 500 14px/1.2 var(--sans); cursor: var(--cur-pen);
+}
+.ov strong { font: 800 22px/1 var(--sans); font-stretch: 68%; color: var(--ink); font-variant-numeric: tabular-nums; }
+.ov:hover { background: var(--sheet); color: var(--ink); }
+.ov:focus-visible { outline: 2px solid var(--biro); outline-offset: -2px; }
+.ov[aria-pressed="true"] { color: var(--ink); text-decoration: underline; text-underline-offset: 4px; }
+.ov.is-over strong, .column-count.is-over { color: var(--late); }
+.column:focus { outline: none; }
+.column:focus-visible .column-head, .sel-title:focus-visible { outline: 2px solid var(--biro); outline-offset: 2px; }
+
+/* ---------- Nouveau: the Sélection, a list of kept offers ---------- */
+.selection { margin-top: 14px; }
+.group + .selection, .card + .selection { margin-top: 18px; }
+.sel-title { scroll-margin-top: 48px; display: flex; align-items: center; gap: 6px; margin: 0; padding: 2px 0 6px; font-size: 15px; font-weight: 800; }
+.sel-title:focus { outline: none; }
+.sel-org { margin: 12px 0 4px; font-size: 12.5px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-2); }
+.sel-org:first-child { margin-top: 4px; }
+.sel-org span { font-weight: 400; letter-spacing: 0; }
+.sel-more { margin-top: 8px; }
+.card.mini { padding: 6px 9px 7px; }
+.mini-line { display: flex; align-items: flex-start; gap: 8px; }
+.mini-line .card-code { flex: none; font-size: 13px; line-height: 18px; }
+.card.mini.loved .card-code { margin: 0 3px 0 5px; }      /* room for the pen circle inside the card */
+.mini-line .score { flex: none; font-size: 13px; line-height: 18px; }
+.mini-line .card-title { line-height: 18px; }
+.mini-line .card-title { flex: 1; min-width: 0; font-size: 14.5px; }
+.mini-meta { display: flex; align-items: flex-end; gap: 10px; margin-top: 3px; font-size: 13px; color: var(--ink-2); }
+.mini-facts { flex: 1 1 auto; display: flex; flex-wrap: wrap; gap: 0 10px; min-width: 0; }
+.mini-facts .sep { display: contents; }
+.mini-compare {
+  position: relative; z-index: 1;     /* above the card's own button, which covers the card */
+  flex: none; margin-left: auto; min-height: 24px; padding: 0 2px; border: 0; background: none;
+  color: var(--ink-2); font: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: var(--cur-pen);
+}
+.mini-compare:hover { color: var(--ink); }
+.mini-compare[aria-pressed="true"] { color: var(--ink); font-weight: 700; text-decoration: none; }
+.mini-compare[aria-pressed="true"]::before { content: "✓ "; }
+.mini-compare:focus-visible { outline: 2px solid var(--biro); outline-offset: 1px; }
+
+/* the sweep: kept offers that look over, closed in one go */
+.sweep { margin: 0 0 8px; padding: 8px 10px 10px; border: 1px dashed var(--rule-strong); font-size: 13.5px; color: var(--ink-2); }
+.sweep p { margin: 0 0 6px; }
+.sweep-list { margin-bottom: 8px; }
+.sweep-list summary { cursor: var(--cur-pen); color: var(--ink); text-decoration: underline; text-underline-offset: 3px; width: fit-content; }
+.sweep-list ul { margin: 6px 0 0; padding-left: 16px; }
+.sweep-list li + li { margin-top: 3px; }
+
+/* « Cette semaine »: empty, the top of the Sélection; full, a word */
+.week-empty { padding: 6px 2px; font-size: 14px; color: var(--ink-2); }
+.week-empty p { margin: 0 0 8px; }
+.week-empty ul { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.week-empty li { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.week-empty .linkish { color: var(--ink); font-weight: 600; }
+.week-over { margin: 0 0 8px; padding: 6px 8px; border-left: 3px solid var(--late); font-size: 13.5px; color: var(--ink); }
+
 /* ---------- table view ---------- */
 .sort { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; color: var(--ink-2); }
 .sort select { min-height: 36px; }

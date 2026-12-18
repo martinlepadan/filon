@@ -3,7 +3,7 @@
 The data folder is donnees/ next to app/ (ignored by git), or the folder named by FILON_DATA.
 Nothing personal is ever written inside app/.
 
-  offres.csv, contacts.csv   written by the veille (or « Ajouter une offre »), statut updated by the app
+  offres.csv, contacts.csv   written by the veille (through ajouter_offres.py) or « Ajouter une offre », statut updated by the app
   suivi.json                 app-only data: history, notes, next action, pieces, links, requests, answers, journal
   reglages.json              the answers of the first-launch setup: what is searched, where, from when, pay
   profil.md                  the search profile in words, read by the veille, editable in the app
@@ -22,6 +22,9 @@ Nothing personal is ever written inside app/.
   alertes.json               desktop notifications already sent
   journal_veille.json        when the veille ran and how it went, written by journal.py
   sauvegardes/<date>/        daily copies of all of the above, made by sauvegarde.py
+  <fichier>.illisible-<date> a copy of a data file found unreadable (affinite.load_json): the file itself is then
+                             never overwritten until it is fixed or removed
+  .verrou                    the lock shared by the app and the veille's scripts (verrou.py)
 """
 
 from __future__ import annotations

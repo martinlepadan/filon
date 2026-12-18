@@ -17,7 +17,6 @@ est marqué comme vu sans notifier, pour ne pas envoyer 30 notifications d'un co
 
 from __future__ import annotations
 
-import json
 import shutil
 import subprocess
 import sys
@@ -67,16 +66,25 @@ def pending_alerts(items: list[dict], seen: dict, online: dict, found: dict | No
     return [a for a in out if a[0] not in seen]
 
 
-def notify(urgency: str, title: str, body: str, card: str | None = None) -> bool:
-    """With a card, the notification has an « Ouvrir » button: a small process waits for the click
+def notify(urgency: str, title: str, body: str, card: str | None = None) -> bool | None:
+    """True if sent, False if notify-send failed (no session bus in a scheduled task, say: try again next
+    time), None if notify-send is not installed (nothing to try again).
+
+    With a card, the notification has an « Ouvrir » button: a small process waits for the click
     (notify-send --wait), then opens Filon on that card. It ends when the notification is closed."""
     if not shutil.which("notify-send"):
-        return False
+        return None
     cmd = ["notify-send", "-a", "Filon", "-u", urgency, "-i", "mail-message-new", title, body]
     if not card:
-        return subprocess.run(cmd, capture_output=True, timeout=10).returncode == 0
-    subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--attendre", card, "--", *cmd],
-                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        try:
+            return subprocess.run(cmd, capture_output=True, timeout=10).returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+    try:
+        subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--attendre", card, "--", *cmd],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError:
+        return False
     return True
 
 
@@ -104,12 +112,12 @@ def main() -> int:
     if len(sys.argv) > 3 and sys.argv[1] == "--attendre" and sys.argv[3] == "--":
         return wait_for_click(sys.argv[2], sys.argv[4:])
     dry = "--dry-run" in sys.argv
-    data = server.load_json(ALERTES, {})
+    data = server.load_json(ALERTES, {}, server._dict_of("vus"))
     first_run = "vus" not in data
     seen = data.get("vus", {})
     items = server.items_now(server.reglages.load(), server.load_suivi())
-    online = server.load_json(server.EN_LIGNE, {}).get("offres", {})
-    found = server.load_json(server.entreprises.ENTREPRISES, {}).get("trouvees", {})
+    online = server.load_json(server.EN_LIGNE, {}, server._dict_of("offres")).get("offres", {})
+    found = server.load_json(server.entreprises.ENTREPRISES, {}, server._dict_of("trouvees")).get("trouvees", {})
     todo = pending_alerts(items, seen, online, found)
     today = date.today().isoformat()
     sent = 0
@@ -121,14 +129,22 @@ def main() -> int:
             print(f"[à envoyer] {title} — {body.splitlines()[0] if body else ''}")
             continue
         card = key.split(":")[1] if key.split(":")[1].startswith("o-") else None
-        if notify(urgency, title, body, card):
+        result = notify(urgency, title, body, card)
+        if result:
             sent += 1
             print(f"Envoyé : {title}")
+        elif result is None:
+            print(f"Non envoyé (notify-send n'est pas installé) : {title}")
         else:
-            print(f"Non envoyé (notify-send indisponible) : {title}")
+            print(f"Non envoyé (notify-send a échoué, nouvel essai au prochain passage) : {title}")
+            continue                  # not marked as seen: it is sent next time
         seen[key] = today
     if not dry:
-        server.write_json(ALERTES, {"vus": seen})
+        try:
+            server.write_json(ALERTES, {"vus": seen})
+        except server.FichierIllisible as e:
+            print(f"Erreur : {e}", file=sys.stderr)
+            return 1
     if first_run:
         print(f"Premier passage : {len(todo)} éléments existants marqués comme vus, aucune notification.")
     elif not todo:

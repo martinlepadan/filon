@@ -7,24 +7,30 @@ keeps working without knowing about the app. Nothing is ever sent anywhere: the 
 
 from __future__ import annotations
 
+import base64
 import csv
+import hashlib
+import io
 import json
 import mimetypes
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 import threading
+import traceback
 import unicodedata
 from datetime import date, datetime
+from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import affinite  # noqa: E402
-from affinite import load_json, write_json  # noqa: E402,F401  (alerte.py uses them from here)
+from affinite import FichierIllisible, load_json, write_json, write_text_atomic  # noqa: E402,F401  (alerte.py uses them from here)
 
 import banque  # noqa: E402
 import controle  # noqa: E402
@@ -32,35 +38,58 @@ import cv  # noqa: E402
 import entreprises  # noqa: E402
 import reglages  # noqa: E402
 import sauvegarde  # noqa: E402
-from chemins import (ANNONCES, CONTACTS, CV_DIR, DATA, DIGESTS, DOC_DIRS, DRAFTS, EN_LIGNE, FICHES,  # noqa: E402
-                     JOURNAL, OFFRES, OFFRES_HEADER, PIECES, PROFIL, REPO, STATIC, SUIVI, ensure_data)
+from chemins import (ANNONCES, CONTACTS, CV_DIR, DATA, DIGESTS, DOC_DIRS, DRAFTS, EN_LIGNE, FICHES, GOUTS,  # noqa: E402
+                     JOURNAL, OFFRES, OFFRES_HEADER, PIECES, PROFIL, REGLAGES, REPO, STATIC, SUIVI, ensure_data)
+from verrou import Verrous, VerrouOccupe  # noqa: E402
 
 PORT = int(os.environ.get("VEILLE_PORT", "8787"))
 
 LOCK = threading.Lock()          # every read-modify-write of the data files
+DATA_LOCK = Verrous(LOCK)        # LOCK and the file lock shared with the veille's scripts (verrou.py)
 VERIFY_LOCK = threading.Lock()   # one online check at a time
 WATCH_LOCK = threading.Lock()    # one reading of the followed companies at a time
 
 ID_RE = re.compile(r"[oc]-[a-z0-9-]+")
 STATUSES = ["nouveau", "a_faire", "envoye", "relance", "discussion", "clos"]
 
-# CSV statut label -> kanban column. Anything unknown lands in "nouveau".
+def fold(text: str) -> str:
+    """Lower case, no accents (NFC or NFD alike), no final punctuation, single spaces."""
+    t = "".join(c for c in unicodedata.normalize("NFKD", text or "") if not unicodedata.combining(c))
+    return " ".join(t.lower().split()).strip(" .!;:,")
+
+
+# CSV statut label (folded) -> kanban column. An empty label is « nouveau »; see status_of for the rest.
 STATUS_FROM_CSV = {
-    "nouvelle": "nouveau", "nouveau": "nouveau", "à contacter": "nouveau", "a contacter": "nouveau",
-    "à faire": "a_faire", "à postuler": "a_faire", "a faire": "a_faire",
-    "envoyé": "envoye", "envoyée": "envoye", "postulée": "envoye", "postulé": "envoye", "contacté": "envoye",
-    "relancé": "relance", "relancée": "relance",
-    "en discussion": "discussion", "entretien": "discussion",
-    "clos": "clos", "écartée": "clos", "écarté": "clos", "refusée": "clos", "refus": "clos",
-    "sans suite": "clos", "acceptée": "clos", "accepté": "clos", "annonce retirée": "clos",
+    "nouvelle": "nouveau", "nouveau": "nouveau", "a contacter": "nouveau",
+    "a faire": "a_faire", "a postuler": "a_faire",
+    "envoye": "envoye", "envoyee": "envoye", "postulee": "envoye", "postule": "envoye", "contacte": "envoye",
+    "contactee": "envoye", "en attente": "envoye", "candidature envoyee": "envoye",
+    "relance": "relance", "relancee": "relance",
+    "en discussion": "discussion", "entretien": "discussion", "discussion": "discussion",
+    "clos": "clos", "close": "clos", "ecartee": "clos", "ecarte": "clos", "refusee": "clos", "refuse": "clos",
+    "refus": "clos", "sans suite": "clos", "acceptee": "clos", "accepte": "clos", "annonce retiree": "clos",
 }
+# a label that only starts like a known one (« refusé par mail », « entretien prévu le 3 »)
+STATUS_PREFIXES = [("refus", "clos"), ("ecart", "clos"), ("accept", "clos"), ("sans suite", "clos"), ("abandon", "clos"),
+                   ("annonce retir", "clos"), ("clos", "clos"), ("relanc", "relance"), ("entretien", "discussion"),
+                   ("en discussion", "discussion"), ("envoy", "envoye"), ("postul", "envoye"), ("contacte", "envoye"),
+                   ("en attente", "envoye"), ("a faire", "a_faire"), ("a postuler", "a_faire"), ("nouve", "nouveau")]
+UNKNOWN_STATUS = "a_faire"   # an unreadable label: in sight, not in the sorting pile; the card says why
 CLOSE_REASONS = {"écartée", "refus", "sans suite", "acceptée", "annonce retirée"}
 SKILL_STATES = {"ok", "travail"}
 UNKNOWN = re.compile(r"^\s*non (indiqu|précis|mentionn|communiqu)", re.I)
+COCHE_KEYS = set(DOC_DIRS) | {"convention"}     # check-lists of a card: kit, entretien, the internship agreement
+
+
+def known_status(csv_label: str) -> str | None:
+    f = fold(csv_label)
+    if not f:
+        return "nouveau"
+    return STATUS_FROM_CSV.get(f) or next((col for pre, col in STATUS_PREFIXES if f.startswith(pre)), None)
 
 
 def status_of(csv_label: str) -> str:
-    return STATUS_FROM_CSV.get((csv_label or "").strip().lower(), "nouveau")
+    return known_status(csv_label) or UNKNOWN_STATUS
 
 
 def csv_label(status: str, kind: str, reason: str | None) -> str:
@@ -71,8 +100,9 @@ def csv_label(status: str, kind: str, reason: str | None) -> str:
     return {"a_faire": "à faire", "envoye": "envoyé", "relance": "relancé", "discussion": "en discussion"}[status]
 
 
+@lru_cache(maxsize=8192)
 def slug(text: str) -> str:
-    text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()
+    text = unicodedata.normalize("NFKD", text or "").encode("ascii", "ignore").decode()
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
 
 
@@ -83,7 +113,7 @@ def row_id(kind: str, row: dict) -> str:
 
 def org_key(org: str) -> str:
     """First meaningful word of an organisation name, used to link cards of the same structure."""
-    head = re.split(r"[,(]", org)[0]
+    head = re.split(r"[,(]", org or "")[0]
     for word in re.findall(r"[\wÀ-ÿ'-]+", head):
         w = slug(word)
         if len(w) >= 3 and w not in {"the", "les", "labo", "lab"}:
@@ -91,30 +121,140 @@ def org_key(org: str) -> str:
     return slug(head)
 
 
-def read_csv(path: Path) -> tuple[list[str], list[dict]]:
+# ---------- the CSV files, read as they are (a spreadsheet, a hand edit, an LLM) ----------
+
+class Conflit(Exception):
+    """A change refused because the data are ambiguous or changed elsewhere (HTTP 409)."""
+
+    def __init__(self, message: str, **extra):
+        super().__init__(message)
+        self.extra = extra
+
+
+CSV_PROBLEMES: dict[str, list[dict]] = {}     # file name -> what its last reading found
+MAX_LINE_PROBLEMS = 20
+
+
+def problem(fichier: str, code: str, message: str, grave: bool = False, **more) -> dict:
+    """One entry of /api/state « dataErrors »."""
+    return {"fichier": fichier, "code": code, "grave": grave, "message": message, **more}
+
+
+def read_table(path: Path) -> tuple[list[str], list[dict], list[int]]:
+    """(header, rows, line number of each row). Never fails on the content, never loses a value:
+    a BOM, Windows-1252, a spreadsheet's « , » are read; a short row gets empty values; the extra fields
+    of a long row (a « ; » not protected) go back into the last column. Each oddity is noted in CSV_PROBLEMES."""
+    name, found = path.name, []
+    CSV_PROBLEMES[name] = found
     if not path.exists():
-        return [], []
-    with path.open(encoding="utf-8", newline="") as f:
-        reader = csv.DictReader(f, delimiter=";")
-        return list(reader.fieldnames or []), [dict(r) for r in reader]
+        return [], [], []
+    raw = path.read_bytes()
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = raw.decode("cp1252", "replace")
+        found.append(problem(name, "encodage", f"{name} n'est pas en UTF-8 (fichier enregistré par Excel ?) : Filon le lit en "
+                             "Windows-1252 et le réécrira en UTF-8 à la prochaine modification."))
+    if raw.startswith(b"\xef\xbb\xbf"):
+        found.append(problem(name, "bom", f"{name} commence par une marque BOM (fichier réenregistré par un tableur ?) : "
+                             "relu sans problème, elle disparaîtra à la prochaine modification."))
+    first = text.split("\n", 1)[0]
+    delim = ";" if ";" in first else "," if "," in first else "\t" if "\t" in first else ";"
+    if delim != ";":
+        found.append(problem(name, "separateur", f"{name} utilise « {'tabulation' if delim == chr(9) else delim} » comme séparateur "
+                             "(fichier réenregistré par un tableur ?) : Filon le relit, et le réécrira avec « ; » à la prochaine modification."))
+    reader = csv.reader(io.StringIO(text, newline=""), delimiter=delim)
+    header = [h.strip() for h in next(reader, [])]
+    rows, lines, odd = [], [], 0
+    for rec in reader:
+        if not rec or not any(x.strip() for x in rec):
+            continue
+        line, n = reader.line_num, len(rec)
+        if n < len(header):
+            rec = rec + [""] * (len(header) - n)
+            odd += 1
+            if odd <= MAX_LINE_PROBLEMS:
+                found.append(problem(name, "ligne_courte", f"{name}, ligne {line} : {n} champ{'s' if n > 1 else ''} au lieu de "
+                                     f"{len(header)}. Les valeurs manquantes sont lues vides.", ligne=line))
+        elif n > len(header) and header:
+            rec = rec[:len(header) - 1] + [";".join(rec[len(header) - 1:])]
+            odd += 1
+            if odd <= MAX_LINE_PROBLEMS:
+                found.append(problem(name, "ligne_longue", f"{name}, ligne {line} : {n} champs au lieu de {len(header)} "
+                                     f"(un « ; » non protégé ?). La fin de la ligne est gardée dans « {header[-1]} », rien n'est perdu.",
+                                     ligne=line))
+        rows.append(dict(zip(header, rec)))
+        lines.append(line)
+    if odd > MAX_LINE_PROBLEMS:
+        found.append(problem(name, "lignes", f"{name} : {odd - MAX_LINE_PROBLEMS} autres lignes n'ont pas le bon nombre de champs."))
+    return header, rows, lines
+
+
+def read_csv(path: Path) -> tuple[list[str], list[dict]]:
+    header, rows, _ = read_table(path)
+    return header, rows
 
 
 def write_csv(path: Path, header: list[str], rows: list[dict]) -> None:
+    """Atomic, with « ; » and UTF-8. A column a row has but the header lacks is added: nothing is dropped."""
+    header = list(header)
+    for r in rows:
+        header += [k for k in r if k and k not in header]
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-", suffix=".csv")
-    with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=header, delimiter=";", lineterminator="\n", extrasaction="ignore")
-        w.writeheader()
-        w.writerows(rows)
-    os.replace(tmp, path)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+            w = csv.writer(f, delimiter=";", lineterminator="\n")
+            w.writerow(header)
+            w.writerows([("" if r.get(h) is None else r.get(h)) for h in header] for r in rows)
+        os.replace(tmp, path)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+
+
+def matching_rows(kind: str, rows: list[dict], item_id: str) -> list[dict]:
+    return [r for r in rows if row_id(kind, r) == item_id]
+
+
+def one_row(kind: str, rows: list[dict], item_id: str, path: Path) -> dict | None:
+    """The row of a card, None if there is none; Conflit if several rows have that id."""
+    found = matching_rows(kind, rows, item_id)
+    if len(found) > 1:
+        raise Conflit(f"{path.name} : {len(found)} lignes ont l'identifiant {item_id}. Filon ne modifie aucune des deux "
+                      "tant que le doublon reste : corrige le fichier (ou demande-le à la veille).", doublon=item_id)
+    return found[0] if found else None
+
+
+SUIVI_VERSION = 1
+
+
+def _suivi_problem(data: dict) -> str | None:
+    if not isinstance(data.get("items", {}), dict) or any(not isinstance(v, dict) for v in data.get("items", {}).values()):
+        return "« items » n'est pas un objet de fiches"
+    if not isinstance(data.get("skills", {}), dict):
+        return "« skills » n'est pas un objet"
+    if not isinstance(data.get("banque", {}), dict):
+        return "« banque » n'est pas un objet"
+    v = data.get("version", 0)
+    if not isinstance(v, int) or v > SUIVI_VERSION:
+        return f"version {v} inconnue (Filon trop ancien ?)"
+    return None
+
+
+def migrer(suivi: dict) -> dict:
+    """Older suivi.json -> the current form. Version 0 (no number) and 1 have the same form: only
+    the number is added. A future change of form gets its step here, so old files keep working."""
+    suivi["version"] = SUIVI_VERSION
+    return suivi
 
 
 def load_suivi() -> dict:
-    data = load_json(SUIVI, None)
-    if not isinstance(data, dict):
-        data = {"last_visit": None}
+    data = load_json(SUIVI, {}, _suivi_problem)
+    data.setdefault("last_visit", None)
     data.setdefault("items", {})
     data.setdefault("skills", {})
-    return data
+    return migrer(data)
 
 
 def parse_date(text) -> str | None:
@@ -127,6 +267,35 @@ def parse_date(text) -> str | None:
     except ValueError:
         return None
     return text
+
+
+_MOIS = {"janv": 1, "fevr": 2, "fev": 2, "mars": 3, "avr": 4, "mai": 5, "juin": 6, "juil": 7, "aout": 8, "sept": 9,
+         "oct": 10, "nov": 11, "dec": 12, "jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6, "jul": 7, "aug": 8, "sep": 9}
+
+
+def read_date(text) -> str | None:
+    """A date as people and spreadsheets write it -> ISO, or None: 2026-12-20, 2026-12-20T10:00,
+    20/12/2026, 20.12.2026, 20-12-2026, 2026/12/20, « 20 décembre 2026 », « 1er déc. 2026 »."""
+    t = (text or "").strip() if isinstance(text, str) else ""
+    if not t:
+        return None
+    if re.match(r"\d{4}-\d{2}-\d{2}(?:[T ]|$)", t):
+        return parse_date(t[:10])
+    m = re.fullmatch(r"(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})", t) or None
+    y = mo = d = None
+    if m:
+        d, mo, y = int(m[1]), int(m[2]), int(m[3])
+    elif (m := re.fullmatch(r"(\d{4})[/.](\d{1,2})[/.](\d{1,2})", t)):
+        y, mo, d = int(m[1]), int(m[2]), int(m[3])
+    elif (m := re.fullmatch(r"(\d{1,2})(?:er)?\s+([a-z]+)\.?\s+(\d{4})", fold(t))):
+        d, y = int(m[1]), int(m[3])
+        mo = next((n for k, n in _MOIS.items() if m[2].startswith(k)), None)
+    if not (y and mo and d):
+        return None
+    try:
+        return date(y, mo, d).isoformat()
+    except ValueError:
+        return None
 
 
 def contact_type(affiliation: str) -> str:
@@ -210,7 +379,7 @@ def normalize_fiche(f: dict) -> dict:
 
 
 def load_fiches() -> dict:
-    data = load_json(FICHES, {})
+    data = load_json(FICHES, {}, _dict_of("offres"))
     offres = data.get("offres", {}) if isinstance(data, dict) else {}
     if not isinstance(offres, dict):
         return {}
@@ -241,31 +410,46 @@ def flags(text: str, offer_text: str, pay_max: int | None, ethics: dict | None, 
     return out
 
 
-def _words(title: str) -> set[str]:
-    return {w for w in re.findall(r"[a-z0-9+]+", slug(title).replace("-", " ")) if len(w) > 2 and w not in
-            {"stage", "stagiaire", "intern", "internship", "the", "and", "des", "les", "pour", "with", "f/h", "h/f"}}
+@lru_cache(maxsize=8192)
+def _words(title: str) -> frozenset[str]:
+    return frozenset(w for w in re.findall(r"[a-z0-9+]+", slug(title).replace("-", " ")) if len(w) > 2 and w not in
+                     {"stage", "stagiaire", "intern", "internship", "the", "and", "des", "les", "pour", "with", "f/h", "h/f"})
 
 
 def find_duplicates(items: list[dict]) -> None:
-    """The same opportunity seen twice (two job boards, a repost): same structure and a close title, or the same link."""
+    """The same opportunity seen twice (two job boards, a repost): same structure and a close title, or the same link.
+    Indexed by link and by structure, so 300 offers cost 300 readings, not 45 000 comparisons."""
     offers = [i for i in items if i["kind"] == "offre"]
-    for i in offers:
-        i["doublons"] = []
-    for n, a in enumerate(offers):
-        wa = _words(a["title"])
-        for b in offers[n + 1:]:
-            same_url = a["url"] and a["url"].split("?")[0].rstrip("/") == b["url"].split("?")[0].rstrip("/")
-            wb = _words(b["title"])
-            close = a["orgKey"] == b["orgKey"] and wa and wb and len(wa & wb) / len(wa | wb) >= 0.8
-            if same_url or close:
-                a["doublons"].append(b["id"])
-                b["doublons"].append(a["id"])
+    pairs: list[set[int]] = [set() for _ in offers]
+    by_url: dict[str, list[int]] = {}
+    by_org: dict[str, list[int]] = {}
+    for n, o in enumerate(offers):
+        u = (o["url"] or "").split("?")[0].rstrip("/")
+        if u:
+            by_url.setdefault(u, []).append(n)
+        by_org.setdefault(o["orgKey"], []).append(n)
+    for group in by_url.values():
+        for a in group:
+            pairs[a].update(b for b in group if b != a)
+    for group in by_org.values():
+        words = [_words(offers[n]["title"]) for n in group]
+        for i, a in enumerate(group):
+            if not words[i]:
+                continue
+            for j in range(i + 1, len(group)):
+                wb = words[j]
+                if wb and len(words[i] & wb) / len(words[i] | wb) >= 0.8:
+                    pairs[a].add(group[j])
+                    pairs[group[j]].add(a)
+    for n, o in enumerate(offers):
+        o["doublons"] = [offers[m]["id"] for m in sorted(pairs[n])]
 
 
 _ALSO = re.compile(r"Aussi publiée sur ([^()]+?) \((\d{4}-\d{2}-\d{2})\)")
 REPOST_DAYS = 21
 
 
+@lru_cache(maxsize=4096)
 def site_of(url: str) -> str:
     host = urlparse(url or "").hostname or ""
     return re.sub(r"^(www|jobs|careers|apply|boards|job-boards)\.", "", host)
@@ -287,72 +471,112 @@ def reposts(items: list[dict], notes: dict[str, str]) -> None:
                               "sites": sorted({s for _, s in seen if s})}
 
 
+ITEM_PROBLEMES: list[dict] = []     # what the last build_items found (ids, statuts)
+
+
+def _unique(kind: str, path: Path, rows: list[dict], lines: list[int], found: list[dict]):
+    """The rows of a file, a second row with the same card id left out (and named in found)."""
+    first: dict[str, int] = {}
+    for r, line in zip(rows, lines):
+        rid = row_id(kind, r)
+        if rid in first:
+            found.append(problem(path.name, "id_double", f"{path.name} : l'identifiant {rid} est utilisé deux fois "
+                                 f"(lignes {first[rid]} et {line}). Seule la première ligne est affichée, et Filon ne modifie "
+                                 "plus ces lignes tant que le doublon reste : corrige le fichier.", grave=True, ligne=line, id=rid))
+            continue
+        first[rid] = line
+        yield r, line
+
+
 def build_items(fiches: dict, settings: dict | None = None) -> list[dict]:
     settings = settings or reglages.load()
     rules = reglages.rules(settings)
     items: list[dict] = []
+    found: list[dict] = []
     drafts = {p.stem for p in DRAFTS.glob("*.md")} if DRAFTS.exists() else set()
-    _, offres = read_csv(OFFRES)
+    header, offres, lines = read_table(OFFRES)
+    if offres and "id" not in header:
+        found.append(problem(OFFRES.name, "colonne_absente", f"{OFFRES.name} n'a pas de colonne « id » (en-tête modifié ?) : "
+                             "aucune offre ne peut s'afficher. Remets l'en-tête d'origine.", grave=True))
     all_notes: dict[str, str] = {}
-    for r in offres:
-        if not (r.get("id") or "").strip().isdigit():
-            continue      # the card id goes into HTML attributes and URLs: digits only, like the veille writes them
+    rows_ok = []
+    for r, line in zip(offres, lines):
+        if (r.get("id") or "").strip().isdigit():
+            rows_ok.append((r, line))
+        elif "id" in header:
+            # the card id goes into HTML attributes and URLs: digits only, like the veille writes them
+            found.append(problem(OFFRES.name, "id_invalide", f"{OFFRES.name}, ligne {line} : identifiant « {(r.get('id') or '')[:20]} » "
+                                 "absent ou non numérique, offre ignorée.", ligne=line))
+    for r, line in _unique("offre", OFFRES, [r for r, _ in rows_ok], [n for _, n in rows_ok], found):
         oid = row_id("offre", r)
-        notes = r.get("notes", "") or ""
+        notes = r.get("notes") or ""
         all_notes[oid] = notes
         fiche = fiches.get(oid, {})
         ethics, remarks = split_notes(notes)
         lo, hi = parse_pay(fiche.get("remuneration"), notes)
         deadline_raw = (r.get("date_limite") or "").strip()
+        deadline = read_date(deadline_raw)
         offer_text = "\n".join(filter(None, [notes, r.get("duree"), fiche.get("duree"), fiche.get("debut"), fiche.get("niveau")]))
         items.append({
             "id": oid,
             "kind": "offre",
-            "title": r.get("intitule", ""),
-            "org": r.get("structure", ""),
-            "orgKey": org_key(r.get("structure", "")),
-            "place": r.get("lieu", ""),
-            "duration": r.get("duree", ""),
-            "deadline": parse_date(deadline_raw),
+            "title": r.get("intitule") or "",
+            "org": r.get("structure") or "",
+            "orgKey": org_key(r.get("structure") or ""),
+            "place": r.get("lieu") or "",
+            "duration": r.get("duree") or "",
+            "deadline": deadline,
             "deadlineRaw": None if not deadline_raw or UNKNOWN.match(deadline_raw) else deadline_raw,
-            "url": r.get("url", ""),
+            # a date limite written but not understood: shown as text, left out of the urgencies (worth a mark)
+            "deadlineIllisible": bool(deadline_raw and not deadline and not UNKNOWN.match(deadline_raw)),
+            "url": r.get("url") or "",
             "score": int(r["note"]) if (r.get("note") or "").strip().isdigit() else None,
-            "csvStatus": r.get("statut", ""),
-            "project": r.get("projet_a_mettre_en_avant", ""),
+            "csvStatus": r.get("statut") or "",
+            "line": line,
+            "project": r.get("projet_a_mettre_en_avant") or "",
             "ethics": ethics,
             "remarks": remarks,
             "payMin": lo, "payMax": hi, "pay": pay_label(lo, hi),
             "flags": flags("\n".join([offer_text, *fiche.get("bloquants", [])]), offer_text, hi, ethics, rules),
             "negociable": bool(reglages.NEGOTIABLE.search(offer_text)),
-            "ville": reglages.place_of(fiche.get("lieu") or r.get("lieu", ""), settings),
-            "seen": r.get("date_vue", ""),
+            "ville": reglages.place_of(fiche.get("lieu") or r.get("lieu") or "", settings),
+            "seen": read_date(r.get("date_vue")) or r.get("date_vue") or "",
             "type": "",
         })
-    _, contacts = read_csv(CONTACTS)
-    for r in contacts:
+    _, contacts, clines = read_table(CONTACTS)
+    for r, line in _unique("contact", CONTACTS, contacts, clines, found):
         prio = (r.get("priorite") or "").strip()
         items.append({
             "id": row_id("contact", r),
             "kind": "contact",
-            "title": r.get("nom", ""),
-            "org": r.get("affiliation", ""),
-            "orgKey": org_key(r.get("affiliation", "")),
-            "place": r.get("lieu", ""),
-            "paper": r.get("article_recent", ""),
-            "hook": r.get("accroche", ""),
-            "url": r.get("page_publique", ""),
+            "title": r.get("nom") or "",
+            "org": r.get("affiliation") or "",
+            "orgKey": org_key(r.get("affiliation") or ""),
+            "place": r.get("lieu") or "",
+            "paper": r.get("article_recent") or "",
+            "hook": r.get("accroche") or "",
+            "url": r.get("page_publique") or "",
             "priority": int(prio) if prio.isdigit() else None,
-            "csvStatus": r.get("statut", ""),
-            "contactDate": r.get("date_contact", ""),
-            "remarks": r.get("notes", "") or "",
-            "seen": r.get("date_vue", ""),
-            "type": contact_type(r.get("affiliation", "")),
+            "csvStatus": r.get("statut") or "",
+            "line": line,
+            "contactDate": r.get("date_contact") or "",
+            "remarks": r.get("notes") or "",
+            "seen": read_date(r.get("date_vue")) or r.get("date_vue") or "",
+            "type": contact_type(r.get("affiliation") or ""),
         })
     for it in items:
-        it["status"] = status_of(it["csvStatus"])
+        known = known_status(it["csvStatus"])
+        it["status"] = known or UNKNOWN_STATUS
+        # a statut the app cannot read is kept as it is in the file, and said on the card
+        it["statutInconnu"] = None if known else it["csvStatus"]
+        if not known:
+            found.append(problem(OFFRES.name if it["kind"] == "offre" else CONTACTS.name, "statut_inconnu",
+                                 f"{it['id']} : statut « {it['csvStatus'][:60]} » non reconnu, la carte est rangée dans « À faire ». "
+                                 "Déplace-la dans la bonne colonne pour corriger le fichier.", ligne=it["line"], id=it["id"]))
         it["hasDraft"] = it["id"] in drafts
     find_duplicates(items)
     reposts(items, all_notes)
+    ITEM_PROBLEMES[:] = found
     return items
 
 
@@ -498,8 +722,7 @@ def annonces() -> dict:
 
 
 def save_annonce(item_id: str, text: str) -> None:
-    ANNONCES.mkdir(exist_ok=True)
-    (ANNONCES / f"{item_id}.txt").write_text(text.strip() + "\n", encoding="utf-8")
+    write_text_atomic(ANNONCES / f"{item_id}.txt", text.strip() + "\n")
 
 
 def watch_state() -> dict:
@@ -514,18 +737,46 @@ def docs() -> dict:
 
 
 def items_now(settings: dict, suivi: dict, fiches: dict | None = None) -> list[dict]:
-    return apply_answers(build_items(load_fiches() if fiches is None else fiches, settings), suivi, settings)
+    items = apply_answers(build_items(load_fiches() if fiches is None else fiches, settings), suivi, settings)
+    for it in items:
+        if it["statutInconnu"] and suivi["items"].get(it["id"], {}).get("closeReason"):
+            it["status"] = "clos"          # closed in the app before the label was changed by hand
+    return items
+
+
+def data_errors() -> list[dict]:
+    """Everything wrong found in the data files at their last reading, the serious ones first.
+    Each: {"fichier", "code", "grave", "message", and maybe "ligne", "id", "copie"}."""
+    out = list(affinite.ILLISIBLES.values())
+    for found in CSV_PROBLEMES.values():
+        out += found
+    out += ITEM_PROBLEMES
+    if sauvegarde.ERREUR:
+        out.append(sauvegarde.ERREUR)
+    return sorted(out, key=lambda p: not p.get("grave"))
 
 
 def board_state() -> dict:
     """What a swipe changes, without the heavy parts of state()."""
     gouts, settings, suivi = affinite.load_gouts(), reglages.load(), load_suivi()
-    return {"gouts": gouts, "affinity": affinite.compute(gouts), "items": items_now(settings, suivi), "suivi": suivi}
+    items = items_now(settings, suivi)
+    return {"gouts": gouts, "affinity": affinite.compute(gouts), "items": items, "suivi": suivi, "dataErrors": data_errors()}
+
+
+def _list_of(key: str):
+    return lambda d: None if isinstance(d.get(key, []), list) else f"« {key} » n'est pas une liste"
+
+
+def _dict_of(key: str):
+    return lambda d: None if isinstance(d.get(key, {}), dict) else f"« {key} » n'est pas un objet"
 
 
 def state() -> dict:
     gouts, tags, fiches, settings, suivi = affinite.load_gouts(), affinite.load_tags(), load_fiches(), reglages.load(), load_suivi()
     items = items_now(settings, suivi, fiches)
+    online = load_json(EN_LIGNE, {"offres": {}}, _dict_of("offres"))
+    veille = load_json(JOURNAL, {"passages": []}, _list_of("passages"))
+    watch = watch_state()
     return {
         "gouts": gouts,
         "tags": tags,
@@ -537,29 +788,35 @@ def state() -> dict:
         "digests": sorted((p.name for p in DIGESTS.glob("*.md")), reverse=True) if DIGESTS.exists() else [],
         "pieces": piece_candidates(settings),
         "besoins": besoins(items, fiches, reglages.rules(settings)),
-        "online": load_json(EN_LIGNE, {"offres": {}}),
+        "online": online,
         "docs": docs(),
         "annonces": annonces(),
         "banque": banque.build(suivi, items, DOC_DIRS["entretien"]),
-        "entreprises": watch_state(),
+        "entreprises": watch,
         "reglages": settings,
         "periode": reglages.period_label(settings),
         "cv": cv.info(),
-        "veille": load_json(JOURNAL, {"passages": []}),
+        "veille": veille,
         "dataDir": str(DATA),
+        "dataErrors": data_errors(),
     }
 
 
 # ---------- writes ----------
 
 def set_csv_status(item_id: str, status: str, reason: str | None) -> None:
+    """Exactly one row changes, or none and Conflit. A file without a « statut » column gets one."""
     kind, path = ("offre", OFFRES) if item_id.startswith("o-") else ("contact", CONTACTS)
     header, rows = read_csv(path)
-    for r in rows:
-        if row_id(kind, r) == item_id:
-            r["statut"] = csv_label(status, kind, reason)
-            if kind == "contact" and status == "envoye" and not (r.get("date_contact") or "").strip():
-                r["date_contact"] = date.today().isoformat()
+    r = one_row(kind, rows, item_id, path)
+    if r is None:
+        raise Conflit(f"{item_id} n'est plus dans {path.name} (modifié par la veille ?) : recharge la page.")
+    r["statut"] = csv_label(status, kind, reason)
+    if kind == "contact" and status == "envoye" and not (r.get("date_contact") or "").strip():
+        r["date_contact"] = date.today().isoformat()
+    for col in ("statut", "date_contact"):
+        if col in r and col not in header:
+            header.append(col)
     write_csv(path, header, rows)
 
 
@@ -570,9 +827,39 @@ def apply_status(entry: dict, item_id: str, status: str, reason: str | None) -> 
 
 
 def current_status(item_id: str) -> str | None:
+    """The card's column from its CSV row; None if there is no such row; Conflit if there are several."""
     kind, path = ("offre", OFFRES) if item_id.startswith("o-") else ("contact", CONTACTS)
-    row = next((r for r in read_csv(path)[1] if row_id(kind, r) == item_id), None)
-    return status_of(row.get("statut", "")) if row else None
+    row = one_row(kind, read_csv(path)[1], item_id, path)
+    return status_of(row.get("statut") or "") if row else None
+
+
+def offer_duplicates(item_id: str) -> list[str]:
+    """The cards an offer is a duplicate of (same reading as the board, from offres.csv only)."""
+    offers = [{"id": row_id("offre", r), "kind": "offre", "title": r.get("intitule") or "", "url": r.get("url") or "",
+               "orgKey": org_key(r.get("structure") or "")} for r in read_csv(OFFRES)[1]]
+    find_duplicates(offers)
+    return next((o["doublons"] for o in offers if o["id"] == item_id), [])
+
+
+def stamp() -> str:
+    """The « maj » of a suivi entry: when it was last written (to detect two windows writing the same card)."""
+    return datetime.now().isoformat(timespec="microseconds")
+
+
+def remove_entry(entries: list, which) -> None:
+    """historyRemove / journalRemove: an index (as before), or the entry itself ({"date", "text"} or the
+    journal fields): then the last entry equal on those keys goes, whatever was added since."""
+    if isinstance(which, bool):
+        return
+    if isinstance(which, int):
+        if 0 <= which < len(entries):
+            entries.pop(which)
+        return
+    if isinstance(which, dict) and which:
+        for n in range(len(entries) - 1, -1, -1):
+            if isinstance(entries[n], dict) and all(entries[n].get(k) == v for k, v in which.items()):
+                entries.pop(n)
+                return
 
 
 def item_patch_error(item_id: str, body: dict) -> str | None:
@@ -584,7 +871,7 @@ def item_patch_error(item_id: str, body: dict) -> str | None:
             return "fiche introuvable"
     c = body.get("coches")
     if "coches" in body and not (isinstance(c, dict) and all(
-            k in DOC_DIRS and isinstance(v, list) and all(isinstance(x, str) for x in v) for k, v in c.items())):
+            k in COCHE_KEYS and isinstance(v, list) and all(isinstance(x, str) for x in v) for k, v in c.items())):
         return "cases invalides"
     d = body.get("demandes")
     if "demandes" in body and not (isinstance(d, dict) and all(
@@ -602,6 +889,8 @@ def item_patch_error(item_id: str, body: dict) -> str | None:
         return "prochaine action invalide"
     if "notes" in body and not (isinstance(body["notes"], str) and len(body["notes"]) <= 50_000):
         return "notes invalides"
+    if "maj" in body and body["maj"] is not None and not isinstance(body["maj"], str):
+        return "maj invalide"
     if "pieces" in body and not (isinstance(body["pieces"], list) and all(isinstance(x, str) for x in body["pieces"])):
         return "pièces invalides"
     if "links" in body and not (isinstance(body["links"], list) and all(isinstance(x, str) and ID_RE.fullmatch(x) for x in body["links"])):
@@ -651,12 +940,16 @@ def add_offer(body: dict) -> tuple[str | None, str | None]:
     ensure_data()
     header, rows = read_csv(OFFRES)
     header = header or OFFRES_HEADER
+    if "id" not in header:
+        return None, "offres.csv n'a pas de colonne « id » : remets l'en-tête d'origine avant d'ajouter une offre"
     new = max([int(r["id"]) for r in rows if (r.get("id") or "").strip().isdigit()] + [0]) + 1
+    limit = txt("date_limite", 60)
+    limit = read_date(limit) or limit
     pay = txt("remuneration", 120)
     origin = ORIGINS.get(body.get("origine"), ORIGINS[None])
     notes = " ".join(x for x in (f"Rémunération : {pay}." if pay else "", txt("notes", 2000), origin) if x)
     rows.append({"id": str(new), "date_vue": date.today().isoformat(), "structure": org, "intitule": title,
-                 "lieu": txt("lieu", 120), "duree": txt("duree", 120), "date_limite": txt("date_limite", 60), "url": url,
+                 "lieu": txt("lieu", 120), "duree": txt("duree", 120), "date_limite": limit, "url": url,
                  "note": note, "statut": "nouvelle", "projet_a_mettre_en_avant": "", "notes": notes})
     write_csv(OFFRES, header, rows)
     ad = body.get("texte_annonce")
@@ -676,18 +969,80 @@ def safe_path(folder: Path, item_id: str) -> Path:
     return folder / f"{item_id}.md"
 
 
+MAX_BODY = 2_000_000            # a JSON request; the CV file has its own limit (cv.MAX_BYTES)
+MAX_TEXT = 200_000              # a draft, the profile, a CV text, an ad
+
+# route -> the data files it rewrites: refused at once (409) if one of them is unreadable
+WRITES = {
+    "/api/visit": [SUIVI], "/api/item/": [SUIVI], "/api/swipe/": [SUIVI, GOUTS], "/api/skill": [SUIVI],
+    "/api/reglages": [REGLAGES, SUIVI], "/api/offre": [entreprises.ENTREPRISES], "/api/banque": [SUIVI],
+    "/api/entreprises": [entreprises.ENTREPRISES], "/api/entreprises/verifier": [entreprises.ENTREPRISES],
+}
+_LOADERS = {SUIVI: load_suivi, GOUTS: affinite.load_gouts, REGLAGES: reglages.load, entreprises.ENTREPRISES: entreprises.load}
+
+
+def check_writable(paths: list[Path]) -> None:
+    """Read each file again (a fixed file is writable again), FichierIllisible if one is still unreadable."""
+    for p in paths:
+        _LOADERS[p]()
+        affinite.writable(p)
+
+
+def opener_command() -> str:
+    """The program that opens a file with the desktop's default application."""
+    if sys.platform == "darwin":
+        return "open"
+    if shutil.which("wslview") and "microsoft" in os.uname().release.lower():     # Windows Subsystem for Linux
+        return "wslview"
+    return "xdg-open"
+
+
+class RequeteInvalide(Exception):
+    def __init__(self, code: int, message: str):
+        super().__init__(message)
+        self.code = code
+
+
+CSP = ("default-src 'self'; script-src 'self'{hashes}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+       "font-src 'self'; connect-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'; object-src 'none'")
+_INLINE = re.compile(rb"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>", re.S)
+
+
+@lru_cache(maxsize=8)
+def _csp(html_digest: bytes, scripts: tuple[bytes, ...]) -> str:
+    hashes = "".join(f" 'sha256-{base64.b64encode(hashlib.sha256(x).digest()).decode()}'" for x in scripts)
+    return CSP.format(hashes=hashes)
+
+
+def csp_for(body: bytes) -> str:
+    """The page's own inline scripts (the theme set before the first paint) are allowed by their hash,
+    computed from the file as it is served: editing index.html never breaks the page."""
+    scripts = tuple(_INLINE.findall(body))
+    return _csp(hashlib.sha256(body).digest(), scripts)
+
+
+def log_error(where: str) -> None:
+    print(f"[{datetime.now().isoformat(timespec='seconds')}] erreur sur {where}\n{traceback.format_exc()}", file=sys.stderr, flush=True)
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "Filon/1.0"
+    timeout = 30                    # a client that stops sending does not hold a thread forever
 
     def log_message(self, fmt, *args):  # quiet
         pass
 
     # --- helpers
     def send(self, body: bytes, ctype: str, code: int = 200) -> None:
+        self._sent = True
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Content-Security-Policy", csp_for(body) if ctype.startswith("text/html") else CSP.format(hashes=""))
         self.end_headers()
         self.wfile.write(body)
 
@@ -697,8 +1052,19 @@ class Handler(BaseHTTPRequestHandler):
     def send_text(self, text: str, ctype="text/plain; charset=utf-8", code=200):
         self.send(text.encode("utf-8"), ctype, code)
 
+    def body_length(self, limit: int) -> int:
+        raw = (self.headers.get("Content-Length") or "").strip()
+        if not raw:
+            return 0
+        if not raw.isdigit():
+            raise RequeteInvalide(400, "longueur de requête invalide")
+        n = int(raw)
+        if n > limit:
+            raise RequeteInvalide(413, f"requête trop lourde ({limit // 1_000_000} Mo au plus)")
+        return n
+
     def read_body(self) -> dict:
-        n = int(self.headers.get("Content-Length") or 0)
+        n = self.body_length(MAX_BODY)
         if not n:
             return {}
         body = json.loads(self.rfile.read(n).decode("utf-8"))
@@ -714,8 +1080,45 @@ class Handler(BaseHTTPRequestHandler):
         """Refuse other host names (DNS rebinding): only localhost and 127.0.0.1 on our port."""
         return self.headers.get("Host", "") in {f"localhost:{PORT}", f"127.0.0.1:{PORT}"}
 
+    def guarded(self, run) -> None:
+        """Every request ends with an answer: a known refusal (409, 413, 503) or a JSON 500 whose message
+        says what broke, the trace going to the server's log. Never a connection closed without a word."""
+        self._sent = False
+        try:
+            run()
+        except FichierIllisible as e:
+            self.fail(409, {"error": str(e), "illisible": e.probleme["fichier"], "dataErrors": self.safe_errors()})
+        except Conflit as e:
+            self.fail(409, {"error": str(e), **e.extra})
+        except VerrouOccupe as e:
+            self.fail(503, {"error": str(e), "occupe": True})
+        except RequeteInvalide as e:
+            self.fail(e.code, {"error": str(e)})
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        except Exception as e:  # noqa: BLE001  (the point: whatever it is, answer and log it)
+            log_error(f"{self.command} {self.path}")
+            self.fail(500, {"error": f"erreur interne : {type(e).__name__} : {e}", "interne": True})
+
+    def safe_errors(self) -> list[dict]:
+        try:
+            return data_errors()
+        except Exception:  # noqa: BLE001
+            return []
+
+    def fail(self, code: int, body: dict) -> None:
+        if self._sent:              # the answer had started: the trace is logged, nothing more to say
+            return
+        try:
+            self.send_json(body, code)
+        except OSError:
+            pass
+
     # --- GET
     def do_GET(self):
+        self.guarded(self.get)
+
+    def get(self):
         if not self.local_host():
             return self.send_text("Hôte refusé", code=403)
         path = unquote(urlparse(self.path).path)
@@ -766,6 +1169,9 @@ class Handler(BaseHTTPRequestHandler):
 
     # --- POST
     def do_POST(self):
+        self.guarded(self.post)
+
+    def post(self):
         if not self.local_host() or not self.same_origin():
             return self.send_json({"error": "origine refusée"}, 403)
         path = unquote(urlparse(self.path).path)
@@ -773,11 +1179,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.post_cv_file()
         try:
             body = self.read_body()
-        except (ValueError, json.JSONDecodeError):
+        except (ValueError, json.JSONDecodeError, UnicodeDecodeError):
             return self.send_json({"error": "JSON invalide"}, 400)
         if path == "/api/verifier":       # slow (network): outside the data lock
             return self.post_verifier()
         if path == "/api/entreprises/verifier":
+            check_writable(WRITES[path])
             return self.post_watch()
         routes = {
             "/api/visit": self.post_visit, "/api/item/": self.post_item, "/api/swipe/": self.post_swipe,
@@ -788,8 +1195,9 @@ class Handler(BaseHTTPRequestHandler):
         }
         for prefix, handler in routes.items():
             if path == prefix or (prefix.endswith("/") and path.startswith(prefix)):
-                with LOCK:
+                with DATA_LOCK:                 # the app's threads and the veille's scripts, one at a time
                     sauvegarde.daily()      # a copy of the data before the first change of the day
+                    check_writable(WRITES.get(prefix, []))
                     return handler(path.rsplit("/", 1)[-1], body)
         return self.send_json({"error": "route inconnue"}, 404)
 
@@ -807,6 +1215,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"error": error}, 400)
         suivi = load_suivi()
         entry = suivi["items"].setdefault(item_id, {})
+        if "maj" in body and (body["maj"] or None) != (entry.get("maj") or None):
+            raise Conflit("Cette fiche a été modifiée ailleurs entre-temps (une autre fenêtre de Filon ?). "
+                          "Ton changement n'est pas enregistré : la fiche est rechargée, refais-le.",
+                          conflit=item_id, entry=entry)
         if "status" in body:
             apply_status(entry, item_id, body["status"], body.get("closeReason"))
         for key in ("nextAction", "notes", "pieces", "links", "coches"):
@@ -822,18 +1234,13 @@ class Handler(BaseHTTPRequestHandler):
         if j:
             entry.setdefault("journal", []).append({"date": j["date"], **{k: (j.get(k) or "").strip() for k in JOURNAL_FIELDS}})
         if "journalRemove" in body:
-            jl = entry.get("journal", [])
-            idx = body["journalRemove"]
-            if isinstance(idx, int) and 0 <= idx < len(jl):
-                jl.pop(idx)
+            remove_entry(entry.get("journal", []), body["journalRemove"])
         add = body.get("historyAdd")
         if add:
             entry.setdefault("history", []).append({"date": add["date"], "text": add["text"]})
         if "historyRemove" in body:
-            hist = entry.get("history", [])
-            idx = body["historyRemove"]
-            if isinstance(idx, int) and 0 <= idx < len(hist):
-                hist.pop(idx)
+            remove_entry(entry.get("history", []), body["historyRemove"])
+        entry["maj"] = stamp()
         write_json(SUIVI, suivi)
         return self.send_json({"ok": True, "entry": entry})
 
@@ -856,6 +1263,7 @@ class Handler(BaseHTTPRequestHandler):
                     hist.pop(mine[-1])
                 elif hist and hist[-1].get("text") == "Écartée au tri":   # written before the marker existed
                     hist.pop()
+                entry["maj"] = stamp()
                 write_json(SUIVI, suivi)
         elif "choice" in body:
             choice = body["choice"]
@@ -865,10 +1273,17 @@ class Handler(BaseHTTPRequestHandler):
             if current is None:
                 return self.send_json({"error": "offre introuvable"}, 404)
             rec = {"choice": choice, "reasons": [], "date": today, "explore": bool(body.get("explore"))}
+            if choice == "non" and offer_duplicates(item_id):
+                rec["doublon"] = True       # turned down as a duplicate: nothing learnt about tastes
+            if isinstance(body.get("reasons"), list):      # the reasons may come with the choice, in one request
+                rec["reasons"] = [r for r in body["reasons"] if r in affinite.REASONS]
+            if isinstance(body.get("note"), str) and " ".join(body["note"].split()):
+                rec["note"] = " ".join(body["note"].split())[:300]
             if choice == "non" and current == "nouveau":
                 rec["closed"] = True
                 apply_status(entry, item_id, "clos", "écartée")
                 entry.setdefault("history", []).append({"date": today, "text": "Écartée au tri", "auto": "tri"})
+                entry["maj"] = stamp()
                 write_json(SUIVI, suivi)
             swipes[item_id] = rec
         elif "reasons" in body or "note" in body:
@@ -895,24 +1310,27 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             return self.send_json({"error": "id invalide"}, 400)
         text = body.get("text", "")
-        if not isinstance(text, str):
+        if not isinstance(text, str) or len(text) > MAX_TEXT:
             return self.send_json({"error": "brouillon invalide"}, 400)
-        DRAFTS.mkdir(exist_ok=True)
-        p.write_text(text, encoding="utf-8")
+        write_text_atomic(p, text)
         return self.send_json({"ok": True, "controle": check_document(text, "brouillon", item_id) if text.strip() else None})
 
     def post_profil(self, _, body):
         text = body.get("text")
-        if not isinstance(text, str) or not text.strip():
-            return self.send_json({"error": "profil vide"}, 400)
-        PROFIL.write_text(text, encoding="utf-8")
+        if not isinstance(text, str) or not text.strip() or len(text) > MAX_TEXT:
+            return self.send_json({"error": "profil vide ou trop long"}, 400)
+        write_text_atomic(PROFIL, text)
         return self.send_json({"ok": True})
 
     def post_open(self, _, body):
         p = resolve_piece(str(body.get("path", "")), reglages.load())
         if p is None:
             return self.send_json({"error": "fichier refusé"}, 400)
-        subprocess.Popen(["xdg-open", str(p)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        opener = opener_command()
+        try:
+            subprocess.Popen([opener, str(p)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError as e:
+            return self.send_json({"error": f"impossible d'ouvrir le fichier ({e.strerror or e}) : {opener} est-il installé ?"}, 500)
         return self.send_json({"ok": True})
 
     def post_skill(self, _, body):
@@ -944,7 +1362,7 @@ class Handler(BaseHTTPRequestHandler):
         if body.get("regenerer_profil") or not PROFIL.exists():
             if PROFIL.exists():
                 sauvegarde.keep_copy(PROFIL)
-            PROFIL.write_text(reglages.profil_markdown(settings, cv.info()), encoding="utf-8")
+            write_text_atomic(PROFIL, reglages.profil_markdown(settings, cv.info()))
             wrote = True
         return self.send_json({"reglages": settings, "periode": reglages.period_label(settings), "profilEcrit": wrote,
                                "skills": load_suivi()["skills"]})
@@ -952,12 +1370,12 @@ class Handler(BaseHTTPRequestHandler):
     def post_cv_file(self):
         if not self.local_host() or not self.same_origin():
             return self.send_json({"error": "origine refusée"}, 403)
-        n = int(self.headers.get("Content-Length") or 0)
-        if not 0 < n <= cv.MAX_BYTES:
+        n = self.body_length(cv.MAX_BYTES)
+        if not n:
             return self.send_json({"error": "fichier vide ou trop lourd (15 Mo au plus)"}, 400)
         name = unquote(self.headers.get("X-Filename") or "cv")
         data = self.rfile.read(n)
-        with LOCK:
+        with DATA_LOCK:
             sauvegarde.daily()
             info, error = cv.save_upload(name, data)
         if error:
@@ -966,7 +1384,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def post_cv_text(self, _, body):
         text = body.get("texte")
-        if not isinstance(text, str) or len(text) > 200_000:
+        if not isinstance(text, str) or len(text) > MAX_TEXT:
             return self.send_json({"error": "texte invalide"}, 400)
         cv.save_text(text)
         return self.send_json({**cv.info(), "competences": cv.skills_in(text, CANON)})
@@ -1023,7 +1441,7 @@ class Handler(BaseHTTPRequestHandler):
         if not WATCH_LOCK.acquire(blocking=False):
             return self.send_json({"error": "une vérification est déjà en cours"}, 409)
         try:
-            entreprises.run(lock=LOCK)
+            entreprises.run(lock=DATA_LOCK)
         finally:
             WATCH_LOCK.release()
         return self.send_json({"entreprises": watch_state()})

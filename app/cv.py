@@ -13,6 +13,7 @@ import zipfile
 from datetime import datetime
 from pathlib import Path
 
+from affinite import write_text_atomic
 from chemins import CV_DIR
 
 MAX_BYTES = 15 * 1024 * 1024
@@ -86,21 +87,21 @@ def save_upload(name: str, data: bytes) -> tuple[dict | None, str | None]:
         if old.suffix.lower() in KINDS - {".txt"}:
             old.unlink()
     dest = CV_DIR / f"cv{ext}"
-    dest.write_bytes(data)
+    write_text_atomic(dest, data)
     found = tidy(extract(dest)) if ext not in (".txt", ".md") else tidy(data.decode("utf-8", "replace"))
     if found.strip():
-        TEXT.write_text(found, encoding="utf-8")
+        write_text_atomic(TEXT, found)
     elif TEXT.exists() and TEXT.read_text(encoding="utf-8").strip():
         # the old text belongs to the old CV: keep a copy, and let the setup ask for the new one
         import sauvegarde
         sauvegarde.keep_copy(TEXT)
-        TEXT.write_text("", encoding="utf-8")
+        write_text_atomic(TEXT, "")
     return info(), None
 
 
 def save_text(t: str) -> None:
     CV_DIR.mkdir(parents=True, exist_ok=True)
-    TEXT.write_text(tidy(t) if t.strip() else "", encoding="utf-8")
+    write_text_atomic(TEXT, tidy(t) if t.strip() else "")
 
 
 def skills_found(t: str, canon: list[tuple[str, str]]) -> list[tuple[str, str]]:

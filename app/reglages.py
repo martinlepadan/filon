@@ -49,8 +49,47 @@ def _merge(base: dict, data: dict) -> dict:
     return out
 
 
+def _int(v, lo: int, hi: int) -> int | None:
+    try:
+        n = int(str(v).strip()) if not isinstance(v, bool) and v not in ("", None) else None
+    except (TypeError, ValueError):
+        return None
+    return n if n is not None and lo <= n <= hi else None
+
+
+def normalize(r: dict) -> dict:
+    """Values of the wrong type (an older file, a hand edit) -> the type the app expects, nothing lost
+    that can be kept: « "duree_mois": "4" » becomes 4, « "lieux": "Paris, Lyon" » a list."""
+    if not isinstance(r.get("formation"), dict):
+        r["formation"] = dict(DEFAUTS["formation"])
+    f = r["formation"]
+    f["ecole"], f["niveau"], f["fin_etudes"] = _str(f.get("ecole"), 120), _str(f.get("niveau"), 120), bool(f.get("fin_etudes"))
+    if not isinstance(r.get("periode"), dict):
+        r["periode"] = dict(DEFAUTS["periode"])
+    p = r["periode"]
+    for k in ("debut", "fin"):
+        p[k] = p[k] if isinstance(p.get(k), str) and _MONTH.match(p[k]) else ""
+    p["duree_mois"] = _int(p.get("duree_mois"), 1, 36)
+    p["souplesse"] = _str(p.get("souplesse"), 300)
+    for k in ("lieux", "domaines", "structures", "exclusions"):
+        r[k] = _list(r.get(k))
+    for k in ("teletravail", "etranger"):
+        r[k] = bool(r.get(k))
+    r["remuneration_min"] = _int(r.get("remuneration_min"), 0, 100_000)
+    loyers = r.get("loyers") if isinstance(r.get("loyers"), dict) else {}
+    r["loyers"] = {_str(k, 60): n for k, v in loyers.items() if _str(k, 60) and (n := _int(v, 0, 100_000)) is not None}
+    for k in ("recherche",):
+        r[k] = r[k] if r.get(k) in TYPES else "stage"
+    for k in ("langues", "points_forts", "points_faibles", "veille_horaires", "dossier_pieces"):
+        r[k] = _str(r.get(k), 600)
+    if not (isinstance(r.get("configure_le"), str) and r["configure_le"]):
+        r["configure_le"] = None
+    r["version"] = DEFAUTS["version"]
+    return r
+
+
 def load() -> dict:
-    return _merge(DEFAUTS, load_json(REGLAGES, {}))
+    return normalize(_merge(DEFAUTS, load_json(REGLAGES, {})))
 
 
 def configured() -> bool:
